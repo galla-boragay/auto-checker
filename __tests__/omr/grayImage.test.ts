@@ -1,0 +1,58 @@
+import { estimateLevels, makeSampler, type GrayImage } from '../../src/omr/grayImage';
+import { computeLayout, PAGE, type Bubble } from '../../src/sheet/layout';
+
+const SCALE = 0.5;
+const layout = computeLayout({
+  examId: 'e',
+  items: 4,
+  choices: 4,
+  idDigits: 3,
+  setsEnabled: false,
+});
+
+/** A straightened sheet: paper at `paper`, solid markers at `ink`, chosen bubbles filled with `pencil`. */
+function sheet(paper: number, ink: number, pencil: number, filled: Bubble[]): GrayImage {
+  const width = Math.round(PAGE.width * SCALE);
+  const height = Math.round(PAGE.height * SCALE);
+  const data = new Uint8Array(width * height).fill(paper);
+  const paint = (x0: number, y0: number, x1: number, y1: number, v: number) => {
+    for (let y = Math.floor(y0 * SCALE); y < Math.ceil(y1 * SCALE); y++)
+      for (let x = Math.floor(x0 * SCALE); x < Math.ceil(x1 * SCALE); x++) data[y * width + x] = v;
+  };
+  for (const m of layout.markers) paint(m.x, m.y, m.x + m.w, m.y + m.h, ink);
+  for (const b of filled) paint(b.cx - b.r, b.cy - b.r, b.cx + b.r, b.cy + b.r, pencil);
+  return { width, height, data };
+}
+
+test('estimateLevels finds paper white and marker black', () => {
+  const levels = estimateLevels(sheet(230, 20, 60, []), SCALE);
+  expect(levels.white).toBeCloseTo(230, 0);
+  expect(levels.black).toBeCloseTo(20, 0);
+});
+
+test('sampler: shaded bubble is dark, blank bubble is ~0', () => {
+  const shaded = layout.answerBubbles[0][2];
+  const blank = layout.answerBubbles[0][1];
+  const img = sheet(230, 20, 60, [shaded]);
+  const sample = makeSampler(img, SCALE, estimateLevels(img, SCALE));
+  expect(sample(shaded)).toBeCloseTo((230 - 60) / (230 - 20), 2);
+  expect(sample(blank)).toBeCloseTo(0, 2);
+});
+
+test('sampler is lighting-independent: same marks in dim light read the same', () => {
+  const shaded = layout.answerBubbles[1][0];
+  // Same pencil mark, whole scene ~40% darker: paper, ink and graphite all scale together.
+  const bright = sheet(240, 20, 70, [shaded]);
+  const dim = sheet(150, 15, 46, [shaded]);
+  const sb = makeSampler(bright, SCALE, estimateLevels(bright, SCALE))(shaded);
+  const sd = makeSampler(dim, SCALE, estimateLevels(dim, SCALE))(shaded);
+  expect(sb).toBeGreaterThan(0.75);
+  expect(Math.abs(sb - sd)).toBeLessThan(0.02);
+});
+
+test('sampler clamps to 0..1', () => {
+  const img = sheet(200, 20, 0, [layout.answerBubbles[2][0]]);
+  const sample = makeSampler(img, SCALE, { white: 180, black: 40 });
+  expect(sample(layout.answerBubbles[2][0])).toBe(1);
+  expect(sample(layout.answerBubbles[2][1])).toBe(0);
+});

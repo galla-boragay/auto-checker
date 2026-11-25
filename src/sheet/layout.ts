@@ -76,16 +76,27 @@ function validate(c: SheetConfig): void {
   }
 }
 
-export function computeLayout(config: SheetConfig): SheetLayout {
-  validate(config);
+const far = { x: PAGE.width - MARGIN - MARKER, y: PAGE.height - MARGIN - MARKER };
 
-  const far = { x: PAGE.width - MARGIN - MARKER, y: PAGE.height - MARGIN - MARKER };
-  const markers: SheetLayout['markers'] = [
+/** Corner markers are the same on every sheet, so the scanner can straighten a photo before it knows the exam. */
+function markerRects(): SheetLayout['markers'] {
+  return [
     { x: MARGIN, y: MARGIN, w: MARKER, h: MARKER },
     { x: far.x, y: MARGIN, w: MARKER, h: MARKER },
     { x: far.x, y: far.y, w: MARKER, h: MARKER },
     { x: MARGIN, y: far.y, w: MARKER, h: MARKER },
   ];
+}
+
+/** Centres of the corner markers, TL, TR, BR, BL, in page units. */
+export function markerCenters(): { x: number; y: number }[] {
+  return markerRects().map((m) => ({ x: m.x + m.w / 2, y: m.y + m.h / 2 }));
+}
+
+export function computeLayout(config: SheetConfig): SheetLayout {
+  validate(config);
+
+  const markers = markerRects();
 
   const qr: Rect = { x: far.x - 10 - QR_SIZE, y: MARGIN + MARKER + 10, w: QR_SIZE, h: QR_SIZE };
 
