@@ -51,7 +51,12 @@ export interface VisionResult {
   warpedImageUri: string;
 }
 export type VisionFailure =
-  | { ok: false; reason: 'markers-not-found'; /** marker-like squares seen, 0–4 */ found: number }
+  | {
+      ok: false;
+      reason: 'markers-not-found';
+      /** marker-like squares seen, 0–4 */ found: number;
+      /** what the detector saw, for prototype tuning */ debug: string;
+    }
   | { ok: false; reason: 'image-unreadable' };
 
 let scanner: ReturnType<typeof createBarcodeScanner> | null = null;
@@ -85,37 +90,78 @@ function findMarkerCandidates(gray: Mat): MarkerCandidate[] {
     ContourApproximationModes.CHAIN_APPROX_SIMPLE,
   );
 
+  const maxDim = Math.max(gray.rows, gray.cols);
   const minArea = (minDim * 0.015) ** 2;
+  // A marker is 4% of the sheet's width, and the sheet is smaller than the photo.
+  const maxArea = (maxDim * 0.08) ** 2;
+  const stats = { contours: 0, small: 0, big: 0, notQuad: 0, aspect: 0, notSolid: 0 };
   const found: MarkerCandidate[] = [];
+  const fills: number[] = [];
   for (const contour of contours.getAll()) {
+    stats.contours++;
     const area = OpenCV.contourArea(contour).value;
-    if (area < minArea) continue;
+    if (area < minArea) {
+      stats.small++;
+      continue;
+    }
+    if (area > maxArea) {
+      stats.big++;
+      continue;
+    }
 
     const approx = PointVector.create();
     OpenCV.approxPolyDP(contour, approx, 0.04 * OpenCV.arcLength(contour, true).value, true);
     const vertices = approx.getAll();
-    if (vertices.length !== 4) continue;
+    if (vertices.length !== 4) {
+      stats.notQuad++;
+      continue;
+    }
 
     // Loose: a square seen in perspective or tilted still has a near-square bounding box.
     const r = OpenCV.boundingRect(contour);
     const aspect = r.width / r.height;
-    if (aspect < 0.5 || aspect > 2) continue;
+    if (aspect < 0.5 || aspect > 2) {
+      stats.aspect++;
+      continue;
+    }
 
     // Solid fill, measured against the contour's own area so it holds at any tilt.
     // A solid marker is ≈1; QR finder patterns (rings) and outlined boxes are well below.
     const roi = emptyMat(r.height, r.width);
     OpenCV.crop(bin, roi, Rect.create(r.x, r.y, r.width, r.height));
     const fill = OpenCV.countNonZero(roi).value / area;
-    if (fill < 0.85) continue;
+    if (fill < 0.85) {
+      stats.notSolid++;
+      continue;
+    }
 
     const c = {
       x: vertices.reduce((s, p) => s + p.x, 0) / 4,
       y: vertices.reduce((s, p) => s + p.y, 0) / 4,
     };
     found.push({ c, area });
+    fills.push(fill);
   }
+
+  // Diagnostics for prototype tuning: shown on screen when no sheet is found.
+  const pct = (v: number, of: number) => Math.round((v / of) * 100);
+  const list = found
+    .map((f, i) => ({ ...f, fill: fills[i] }))
+    .sort((a, b) => b.area - a.area)
+    .slice(0, 10)
+    .map(
+      (f) =>
+        `(${pct(f.c.x, gray.cols)}%,${pct(f.c.y, gray.rows)}%) a=${Math.round(Math.sqrt(f.area))}px f=${f.fill.toFixed(2)}`,
+    )
+    .join(' ');
+  lastDebug =
+    `img ${gray.cols}x${gray.rows} contours=${stats.contours} small=${stats.small} big=${stats.big} ` +
+    `notQuad=${stats.notQuad} aspect=${stats.aspect} notSolid=${stats.notSolid} ` +
+    `kept=${found.length}: ${list}`;
   return found;
 }
+
+let lastDebug = '';
 
 /**
  * Builds a Point2fVector by pushing points one at a time.
@@ -179,7 +225,12 @@ export async function processPhoto(photoPath: string): Promise<VisionResult | Vi
   const candidates = findMarkerCandidates(gray);
   const quad = pickMarkerQuad(candidates);
   if (!quad) {
-    return { ok: false, reason: 'markers-not-found', found: Math.min(4, candidates.length) };
+    return {
+      ok: false,
+      reason: 'markers-not-found',
+      found: Math.min(4, candidates.length),
+      debug: lastDebug,
+    };
   }
   let corners = quad;
 

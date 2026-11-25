@@ -15,14 +15,16 @@ const MESSAGES = {
   'qr-unreadable': "Couldn't read sheet code, rescan.",
 } as const;
 
-const markersMessage = (found: number) =>
-  `Found ${found} of 4 corner squares. Line them up with the 4 green boxes.`;
+const markersMessage = (found: number, debug: string) =>
+  (found < 4
+    ? `Found only ${found} of 4 corner squares. Bring all 4 near the green boxes.`
+    : "Couldn't pick out the sheet's 4 corner squares. Please try again.") + `\n[debug] ${debug}`;
 
 /**
  * Alignment boxes drawn where the sheet's corner markers sit, from the same layout module the
  * printed sheet uses. Each box is 9% of the frame wide (about twice a marker), centred on it.
  */
-const TARGET_W = 9; // % of frame width
+const TARGET_W = 16; // % of frame width: big, easy targets (the detector searches the whole photo anyway)
 const TARGET_H = TARGET_W * (PAGE.width / PAGE.height); // same size in % of frame height
 const TARGETS = markerCenters().map((c) => ({
   left: `${(c.x / PAGE.width) * 100 - TARGET_W / 2}%` as const,
@@ -54,7 +56,7 @@ export default function Scan() {
       if (!vision.ok) {
         setMessage(
           vision.reason === 'markers-not-found'
-            ? markersMessage(vision.found)
+            ? markersMessage(vision.found, vision.debug)
             : MESSAGES['image-unreadable'],
         );
         return;
@@ -145,9 +147,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  /** Page outline in the sheet's own proportions, 85% of the screen width. */
+  /** Page outline in the sheet's own proportions, 94% of the screen width. */
   frame: {
-    width: '85%',
+    width: '94%',
     aspectRatio: PAGE.width / PAGE.height,
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.6)',
@@ -177,7 +179,7 @@ const styles = StyleSheet.create({
     padding: 10,
     borderRadius: 8,
     textAlign: 'center',
-    fontSize: 15,
+    fontSize: 13,
   },
   controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   shutter: {
