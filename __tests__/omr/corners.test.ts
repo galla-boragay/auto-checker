@@ -1,4 +1,10 @@
-import { cycleCorners, orderCorners, pickMarkerQuad, rotationFromQr } from '../../src/omr/corners';
+import {
+  cycleCorners,
+  orderCorners,
+  pickMarkerQuad,
+  rankMarkerQuads,
+  rotationFromQr,
+} from '../../src/omr/corners';
 import { computeLayout, markerCenters } from '../../src/sheet/layout';
 
 const TL = { x: 10, y: 12 };
@@ -102,5 +108,34 @@ describe('pickMarkerQuad', () => {
     expect(
       pickMarkerQuad([blob(0, 0, 900), blob(900, 0, 900), blob(0, 1400, 900), blob(300, 400, 900)]),
     ).toBeNull();
+  });
+});
+
+describe('marker size must fit the quad (phone test #6 regression)', () => {
+  const blob = (x: number, y: number, area: number) => ({ c: { x, y }, area });
+  // Real sheet: corners ~920 apart across, marker side ≈ 920 × 40/900 ≈ 41px → area ≈ 1700.
+  const real = [
+    blob(100, 100, 1700),
+    blob(1000, 120, 1700),
+    blob(1020, 1420, 1700),
+    blob(80, 1400, 1700),
+  ];
+  // Two same-sized dark spots in the background, far right: with the real left markers they form
+  // a bigger, sideways "sheet" — the quad that was wrongly picked on the phone.
+  const background = [blob(1900, 130, 1700), blob(1930, 1450, 1700)];
+
+  test('prefers the quad whose marker sizes fit its corner spacing', () => {
+    expect(pickMarkerQuad([...background, ...real])).toEqual(real.map((b) => b.c));
+  });
+
+  test('rankMarkerQuads lists alternatives after the best, best first', () => {
+    const ranked = rankMarkerQuads([...background, ...real]);
+    expect(ranked[0]).toEqual(real.map((b) => b.c));
+    expect(ranked.length).toBeGreaterThan(1);
+  });
+
+  test('markers far too small for the quad are rejected', () => {
+    const tiny = real.map((b) => ({ ...b, area: 100 })); // side 10px vs expected ~41px
+    expect(pickMarkerQuad(tiny)).toBeNull();
   });
 });

@@ -82,3 +82,25 @@ export function makeSampler(img: GrayImage, scale: number, levels: Levels): Samp
     return Math.min(1, Math.max(0, (levels.white - mean) / range));
   };
 }
+
+/** A marker's inside must be at most this fraction of paper brightness to count as "black ink". */
+const MARKER_MAX_REL_BRIGHTNESS = 0.55;
+
+/**
+ * True if, in a straightened sheet, all four corner markers sit where the layout says they should.
+ * Catches a wrong corner pick (e.g. a background spot) before any answers are read from it.
+ */
+export function markersAligned(img: GrayImage, scale: number): boolean {
+  const white = estimateLevels(img, scale).white;
+  return MARKERS.every((m) => {
+    const q = m.w / 4;
+    const mean = meanOfBox(
+      img,
+      (m.x + q) * scale,
+      (m.y + q) * scale,
+      (m.x + m.w - q) * scale,
+      (m.y + m.h - q) * scale,
+    );
+    return mean <= white * MARKER_MAX_REL_BRIGHTNESS;
+  });
+}

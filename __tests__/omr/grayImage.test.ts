@@ -1,4 +1,9 @@
-import { estimateLevels, makeSampler, type GrayImage } from '../../src/omr/grayImage';
+import {
+  estimateLevels,
+  makeSampler,
+  markersAligned,
+  type GrayImage,
+} from '../../src/omr/grayImage';
 import { computeLayout, PAGE, type Bubble } from '../../src/sheet/layout';
 
 const SCALE = 0.5;
@@ -55,4 +60,23 @@ test('sampler clamps to 0..1', () => {
   const sample = makeSampler(img, SCALE, { white: 180, black: 40 });
   expect(sample(layout.answerBubbles[2][0])).toBe(1);
   expect(sample(layout.answerBubbles[2][1])).toBe(0);
+});
+
+describe('markersAligned: did straightening put all 4 black squares in the corners?', () => {
+  test('correctly straightened sheet → true', () => {
+    expect(markersAligned(sheet(230, 20, 60, []), SCALE)).toBe(true);
+  });
+
+  test('dim but correct sheet → true', () => {
+    expect(markersAligned(sheet(140, 25, 40, []), SCALE)).toBe(true);
+  });
+
+  test('one corner landed on blank paper (wrong corner picked) → false', () => {
+    const img = sheet(230, 20, 60, []);
+    const m = layout.markers[0];
+    for (let y = Math.floor(m.y * SCALE); y < Math.ceil((m.y + m.h) * SCALE); y++)
+      for (let x = Math.floor(m.x * SCALE); x < Math.ceil((m.x + m.w) * SCALE); x++)
+        img.data[y * img.width + x] = 230;
+    expect(markersAligned(img, SCALE)).toBe(false);
+  });
 });

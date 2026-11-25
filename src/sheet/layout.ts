@@ -46,7 +46,9 @@ export interface SheetLayout {
 }
 
 const MARGIN = 30;
-const MARKER = 40;
+/** Side of each solid corner marker, in page units. */
+export const MARKER_SIZE = 40;
+const MARKER = MARKER_SIZE;
 const R = 11;
 const STEP = 28; // centre-to-centre spacing: 2r + 6
 const QR_SIZE = 120;

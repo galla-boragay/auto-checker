@@ -1,3 +1,5 @@
+import { MARKER_SIZE, markerCenters } from '../sheet/layout';
+
 export interface Pt {
   x: number;
   y: number;
@@ -37,7 +39,7 @@ export interface MarkerCandidate {
 const MIN_ASPECT = 1.15;
 const MAX_ASPECT = 2.0;
 const MAX_AREA_RATIO = 3;
-const MAX_CANDIDATES = 8;
+const MAX_CANDIDATES = 12;
 
 const dist = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.y - b.y);
 const cross = (o: Pt, a: Pt, b: Pt) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
@@ -63,14 +65,43 @@ function sheetShaped(q: [Pt, Pt, Pt, Pt]): boolean {
 }
 
 /**
- * Chooses the four candidates that most plausibly are this sheet's corner markers:
- * similar sizes, a convex sheet-shaped quad, and the largest such quad (the real sheet is
- * nearer the camera than, say, the same PDF on a screen behind it). Null if none fits.
+ * Marker side relative to the shorter marker-centre spacing (40 / 900 on the printed page).
+ * Lets us check that four blobs are the right size for how far apart they are.
  */
-export function pickMarkerQuad(cands: MarkerCandidate[]): [Pt, Pt, Pt, Pt] | null {
+const SIDE_PER_SPACING =
+  MARKER_SIZE /
+  Math.min(
+    markerCenters()[1].x - markerCenters()[0].x,
+    markerCenters()[3].y - markerCenters()[0].y,
+  );
+/** Allowed blob-side / expected-side range (perspective and blur make markers look bigger or smaller). */
+const MIN_SIZE_FIT = 0.5;
+const MAX_SIZE_FIT = 2;
+
+/** How badly the blob sizes fit the quad: 0 = perfect; null if any blob is far off. */
+function sizeMisfit(q: [Pt, Pt, Pt, Pt], areas: number[]): number | null {
+  const [tl, tr, br, bl] = q;
+  const across = (dist(tl, tr) + dist(bl, br)) / 2;
+  const down = (dist(tl, bl) + dist(tr, br)) / 2;
+  const expected = Math.min(across, down) * SIDE_PER_SPACING;
+  let misfit = 0;
+  for (const a of areas) {
+    const r = Math.sqrt(a) / expected;
+    if (r < MIN_SIZE_FIT || r > MAX_SIZE_FIT) return null;
+    misfit += Math.abs(Math.log(r));
+  }
+  return misfit;
+}
+
+/**
+ * All plausible sets of four corner markers, best first. A set must have similar blob sizes,
+ * form a convex sheet-shaped quad, and have blobs the right size for their spacing. Ranked by
+ * size fit combined with quad area (bigger = more likely the real sheet). The caller can fall back to later entries if the
+ * best one doesn't check out (e.g. no QR code where it should be).
+ */
+export function rankMarkerQuads(cands: MarkerCandidate[]): [Pt, Pt, Pt, Pt][] {
   const top = [...cands].sort((a, b) => b.area - a.area).slice(0, MAX_CANDIDATES);
-  let best: [Pt, Pt, Pt, Pt] | null = null;
-  let bestArea = 0;
+  const ranked: { q: [Pt, Pt, Pt, Pt]; misfit: number; area: number }[] = [];
   const n = top.length;
   for (let a = 0; a < n; a++)
     for (let b = a + 1; b < n; b++)
@@ -81,11 +112,19 @@ export function pickMarkerQuad(cands: MarkerCandidate[]): [Pt, Pt, Pt, Pt] | nul
           if (Math.max(...areas) / Math.min(...areas) > MAX_AREA_RATIO) continue;
           const q = orderCorners(set.map((s) => s.c));
           if (new Set(q).size !== 4 || !isConvex(q) || !sheetShaped(q)) continue;
-          const area = quadArea(q);
-          if (area > bestArea) {
-            best = q;
-            bestArea = area;
-          }
+          const misfit = sizeMisfit(q, areas);
+          if (misfit === null) continue;
+          ranked.push({ q, misfit, area: quadArea(q) });
         }
-  return best;
+  // Score = size misfit + how much smaller than the biggest valid quad (log scale).
+  // Size fit beats background spots that make a bigger "sheet"; the area term beats small clutter.
+  const biggest = Math.max(0, ...ranked.map((r) => r.area));
+  const score = (r: (typeof ranked)[number]) => r.misfit + Math.log(biggest / r.area);
+  ranked.sort((x, y) => score(x) - score(y));
+  return ranked.map((r) => r.q);
+}
+
+/** The best set from {@link rankMarkerQuads}, or null if none fits. */
+export function pickMarkerQuad(cands: MarkerCandidate[]): [Pt, Pt, Pt, Pt] | null {
+  return rankMarkerQuads(cands)[0] ?? null;
 }

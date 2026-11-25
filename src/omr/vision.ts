@@ -30,13 +30,13 @@ import { createBarcodeScanner } from 'react-native-vision-camera-barcode-scanner
 import { markerCenters, PAGE } from '../sheet/layout';
 import {
   cycleCorners,
-  pickMarkerQuad,
+  rankMarkerQuads,
   rotationFromQr,
   type MarkerCandidate,
   type Pt,
 } from './corners';
 import { dumpDetection, type ExaminedContour } from './debugDump';
-import { estimateLevels, makeSampler } from './grayImage';
+import { estimateLevels, makeSampler, markersAligned } from './grayImage';
 import type { Sampler } from './readSheet';
 
 /** Pixels per page unit in the straightened image (2000 x 2828 px). */
@@ -235,41 +235,51 @@ export async function processPhoto(photoPath: string): Promise<VisionResult | Vi
   }
 
   const candidates = findMarkerCandidates(gray);
-  const quad = pickMarkerQuad(candidates);
-  if (!quad) {
-    if (__DEV__ && lastDetection) {
-      try {
-        dumpDetection(lastDetection.gray, lastDetection.bin, lastDetection.examined);
-      } catch (e) {
-        console.log('@@DBG dump failed', String(e));
+  const warpedPath = toPath(`${Paths.cache.uri.replace(/\/$/, '')}/warped-${Date.now()}.jpg`);
+
+  // Try the most plausible corner sets in order; accept the first whose straightened image
+  // really has all four black squares in the corners. Never read answers from a bad warp.
+  for (const quad of rankMarkerQuads(candidates).slice(0, MAX_QUAD_TRIES)) {
+    let corners = quad;
+    let warped = warp(gray, corners);
+    let img = grayOf(warped);
+    if (!markersAligned(img, WARP_SCALE)) continue;
+
+    const qr = await saveAndReadQr(warped, warpedPath);
+    if (qr) {
+      // The QR belongs at the page's top-right; if it isn't there, the photo was rotated.
+      const shift = rotationFromQr(qr.center, W, H);
+      if (shift !== 0) {
+        corners = cycleCorners(corners, shift);
+        warped = warp(gray, corners);
+        warped.saveToFile(warpedPath, 'jpeg', 0.92);
+        img = grayOf(warped);
       }
     }
-    return {
-      ok: false,
-      reason: 'markers-not-found',
-      found: Math.min(4, candidates.length),
-      debug: lastDebug,
-    };
+
+    const sample = makeSampler(img, WARP_SCALE, estimateLevels(img, WARP_SCALE));
+    return { ok: true, sample, qrText: qr?.text ?? null, warpedImageUri: `file://${warpedPath}` };
   }
-  let corners = quad;
 
-  const warpedPath = toPath(`${Paths.cache.uri.replace(/\/$/, '')}/warped-${Date.now()}.jpg`);
-  let warped = warp(gray, corners);
-  const qr = await saveAndReadQr(warped, warpedPath);
-
-  if (qr) {
-    // The QR belongs at the page's top-right; if it isn't there, the photo was rotated.
-    const shift = rotationFromQr(qr.center, W, H);
-    if (shift !== 0) {
-      corners = cycleCorners(corners, shift);
-      warped = warp(gray, corners);
-      warped.saveToFile(warpedPath, 'jpeg', 0.92);
+  if (__DEV__ && lastDetection) {
+    try {
+      dumpDetection(lastDetection.gray, lastDetection.bin, lastDetection.examined);
+    } catch (e) {
+      console.log('@@DBG dump failed', String(e));
     }
   }
+  return {
+    ok: false,
+    reason: 'markers-not-found',
+    found: Math.min(4, candidates.length),
+    debug: lastDebug,
+  };
+}
 
-  const { cols, rows, buffer } = warped.toBuffer('uint8');
-  const img = { width: cols, height: rows, data: buffer };
-  const sample = makeSampler(img, WARP_SCALE, estimateLevels(img, WARP_SCALE));
+/** How many ranked corner sets to try before giving up. */
+const MAX_QUAD_TRIES = 5;
 
-  return { ok: true, sample, qrText: qr?.text ?? null, warpedImageUri: `file://${warpedPath}` };
+function grayOf(m: Mat) {
+  const { cols, rows, buffer } = m.toBuffer('uint8');
+  return { width: cols, height: rows, data: buffer };
 }
