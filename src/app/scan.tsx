@@ -7,7 +7,7 @@ import { scoreSheet } from '../grading/score';
 import { readSheet } from '../omr/readSheet';
 import { processPhoto } from '../omr/vision';
 import { session } from '../prototype/session';
-import { computeLayout } from '../sheet/layout';
+import { computeLayout, markerCenters, PAGE } from '../sheet/layout';
 import { decodeQr } from '../sheet/qrPayload';
 
 const MESSAGES = {
@@ -16,7 +16,20 @@ const MESSAGES = {
 } as const;
 
 const markersMessage = (found: number) =>
-  `Found ${found} of 4 corner squares. Fit the whole sheet inside the frame.`;
+  `Found ${found} of 4 corner squares. Line them up with the 4 green boxes.`;
+
+/**
+ * Alignment boxes drawn where the sheet's corner markers sit, from the same layout module the
+ * printed sheet uses. Each box is 9% of the frame wide (about twice a marker), centred on it.
+ */
+const TARGET_W = 9; // % of frame width
+const TARGET_H = TARGET_W * (PAGE.width / PAGE.height); // same size in % of frame height
+const TARGETS = markerCenters().map((c) => ({
+  left: `${(c.x / PAGE.width) * 100 - TARGET_W / 2}%` as const,
+  top: `${(c.y / PAGE.height) * 100 - TARGET_H / 2}%` as const,
+  width: `${TARGET_W}%` as const,
+  height: `${TARGET_H}%` as const,
+}));
 
 /** Keeps native error text short; the full message is still useful while prototyping. */
 const failureMessage = (e: unknown) =>
@@ -86,12 +99,16 @@ export default function Scan() {
     <View style={styles.fill}>
       <Camera style={styles.fill} isActive device="back" outputs={[photoOutput]} />
       <View style={styles.frameWrap} pointerEvents="none">
-        <View style={styles.frame} />
+        <View style={styles.frame}>
+          {TARGETS.map((t, i) => (
+            <View key={i} style={[styles.target, t]} />
+          ))}
+        </View>
       </View>
       <View style={styles.guide} pointerEvents="none">
         <Text style={styles.guideText}>
-          Lay the sheet flat on a table and hold the phone straight above it. Fit all 4 black
-          squares inside the frame.
+          Lay the sheet flat and hold the phone straight above it. Line up the 4 black squares with
+          the 4 boxes.
         </Text>
       </View>
       <View style={styles.bottom}>
@@ -128,14 +145,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  /** A4 outline (1 : 1.414) at 85% of the screen width. */
+  /** Page outline in the sheet's own proportions, 85% of the screen width. */
   frame: {
     width: '85%',
-    aspectRatio: 1 / 1.414,
-    borderWidth: 2,
-    borderColor: 'rgba(255,255,255,0.9)',
+    aspectRatio: PAGE.width / PAGE.height,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.6)',
     borderStyle: 'dashed',
-    borderRadius: 6,
+    borderRadius: 4,
+  },
+  target: {
+    position: 'absolute',
+    borderWidth: 3,
+    borderColor: '#3fb950',
+    borderRadius: 3,
+    backgroundColor: 'rgba(63,185,80,0.15)',
   },
   guide: { position: 'absolute', top: 48, left: 16, right: 16, alignItems: 'center' },
   guideText: {
