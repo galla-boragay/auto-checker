@@ -87,7 +87,8 @@ function findMarkerCandidates(gray: Mat): MarkerCandidate[] {
   OpenCV.findContours(
     bin,
     contours,
-    RetrievalModes.RETR_EXTERNAL,
+    // LIST, not EXTERNAL: markers sit inside the paper, which is a hole in the background blob.
+    RetrievalModes.RETR_LIST,
     ContourApproximationModes.CHAIN_APPROX_SIMPLE,
   );
 
