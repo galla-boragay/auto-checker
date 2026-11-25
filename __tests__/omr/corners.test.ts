@@ -1,4 +1,4 @@
-import { cycleCorners, orderCorners, rotationFromQr } from '../../src/omr/corners';
+import { cycleCorners, orderCorners, pickMarkerQuad, rotationFromQr } from '../../src/omr/corners';
 import { computeLayout, markerCenters } from '../../src/sheet/layout';
 
 const TL = { x: 10, y: 12 };
@@ -41,4 +41,66 @@ test('upside-down photo: shift 2 puts the true top-left first', () => {
 test('markerCenters matches the layout markers for any config', () => {
   const l = computeLayout({ examId: 'e', items: 7, choices: 3, idDigits: 4, setsEnabled: true });
   expect(markerCenters()).toEqual(l.markers.map((m) => ({ x: m.x + m.w / 2, y: m.y + m.h / 2 })));
+});
+
+describe('pickMarkerQuad', () => {
+  const blob = (x: number, y: number, area: number) => ({ c: { x, y }, area });
+  const sheet = [
+    blob(100, 100, 3600),
+    blob(1000, 120, 3500),
+    blob(1020, 1420, 3300),
+    blob(80, 1400, 3400),
+  ];
+
+  test('exactly 4 sheet markers → returned in TL, TR, BR, BL order', () => {
+    expect(pickMarkerQuad([sheet[2], sheet[0], sheet[3], sheet[1]])).toEqual(sheet.map((b) => b.c));
+  });
+
+  test('ignores noise and a smaller sheet shown on a screen behind it', () => {
+    const screen = [
+      blob(1500, 200, 400),
+      blob(1700, 200, 400),
+      blob(1700, 490, 400),
+      blob(1500, 490, 400),
+    ];
+    const noise = [blob(500, 700, 150), blob(600, 300, 120), blob(900, 900, 180)];
+    expect(pickMarkerQuad([...noise, ...screen, ...sheet])).toEqual(sheet.map((b) => b.c));
+  });
+
+  test('3 markers → null', () => {
+    expect(pickMarkerQuad(sheet.slice(0, 3))).toBeNull();
+  });
+
+  test('square arrangement (wrong aspect for a sheet) → null', () => {
+    expect(
+      pickMarkerQuad([
+        blob(0, 0, 900),
+        blob(1000, 0, 900),
+        blob(1000, 1000, 900),
+        blob(0, 1000, 900),
+      ]),
+    ).toBeNull();
+  });
+
+  test('sheet photographed sideways (landscape) → accepted', () => {
+    const q = [blob(0, 0, 900), blob(1400, 0, 900), blob(1400, 950, 900), blob(0, 950, 900)];
+    expect(pickMarkerQuad(q)).toEqual(q.map((b) => b.c));
+  });
+
+  test('wildly different blob sizes → null', () => {
+    expect(
+      pickMarkerQuad([
+        blob(100, 100, 3600),
+        blob(1000, 120, 300),
+        blob(1020, 1420, 3300),
+        blob(80, 1400, 3400),
+      ]),
+    ).toBeNull();
+  });
+
+  test('non-convex / degenerate arrangement → null', () => {
+    expect(
+      pickMarkerQuad([blob(0, 0, 900), blob(900, 0, 900), blob(0, 1400, 900), blob(300, 400, 900)]),
+    ).toBeNull();
+  });
 });

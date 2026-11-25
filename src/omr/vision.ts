@@ -28,7 +28,13 @@ import { loadImage } from 'react-native-nitro-image';
 import { createBarcodeScanner } from 'react-native-vision-camera-barcode-scanner';
 
 import { markerCenters, PAGE } from '../sheet/layout';
-import { cycleCorners, orderCorners, rotationFromQr, type Pt } from './corners';
+import {
+  cycleCorners,
+  pickMarkerQuad,
+  rotationFromQr,
+  type MarkerCandidate,
+  type Pt,
+} from './corners';
 import { estimateLevels, makeSampler } from './grayImage';
 import type { Sampler } from './readSheet';
 
@@ -44,7 +50,9 @@ export interface VisionResult {
   qrText: string | null;
   warpedImageUri: string;
 }
-export type VisionFailure = { ok: false; reason: 'markers-not-found' | 'image-unreadable' };
+export type VisionFailure =
+  | { ok: false; reason: 'markers-not-found'; /** marker-like squares seen, 0–4 */ found: number }
+  | { ok: false; reason: 'image-unreadable' };
 
 let scanner: ReturnType<typeof createBarcodeScanner> | null = null;
 const qrScanner = () => (scanner ??= createBarcodeScanner({ barcodeFormats: ['qr-code'] }));
@@ -52,8 +60,8 @@ const qrScanner = () => (scanner ??= createBarcodeScanner({ barcodeFormats: ['qr
 const emptyMat = (rows: number, cols: number) => Mat.create(rows, cols, DataTypes.CV_8U);
 const odd = (n: number) => (Math.round(n) % 2 === 0 ? Math.round(n) + 1 : Math.round(n));
 
-/** Solid, roughly square blobs big enough to be a corner marker. Returns their centres, largest first. */
-function findMarkerCandidates(gray: Mat): Pt[] {
+/** Solid, roughly square blobs big enough to be a corner marker. */
+function findMarkerCandidates(gray: Mat): MarkerCandidate[] {
   const minDim = Math.min(gray.rows, gray.cols);
 
   const blurred = emptyMat(gray.rows, gray.cols);
@@ -78,35 +86,56 @@ function findMarkerCandidates(gray: Mat): Pt[] {
   );
 
   const minArea = (minDim * 0.015) ** 2;
-  const found: { c: Pt; area: number }[] = [];
+  const found: MarkerCandidate[] = [];
   for (const contour of contours.getAll()) {
     const area = OpenCV.contourArea(contour).value;
     if (area < minArea) continue;
 
     const approx = PointVector.create();
     OpenCV.approxPolyDP(contour, approx, 0.04 * OpenCV.arcLength(contour, true).value, true);
-    if (approx.getAll().length !== 4) continue;
+    const vertices = approx.getAll();
+    if (vertices.length !== 4) continue;
 
+    // Loose: a square seen in perspective or tilted still has a near-square bounding box.
     const r = OpenCV.boundingRect(contour);
     const aspect = r.width / r.height;
-    if (aspect < 0.7 || aspect > 1.4) continue;
+    if (aspect < 0.5 || aspect > 2) continue;
 
-    // Solid fill: rejects QR finder patterns (rings) and outlined boxes.
+    // Solid fill, measured against the contour's own area so it holds at any tilt.
+    // A solid marker is ≈1; QR finder patterns (rings) and outlined boxes are well below.
     const roi = emptyMat(r.height, r.width);
     OpenCV.crop(bin, roi, Rect.create(r.x, r.y, r.width, r.height));
-    const fill = OpenCV.countNonZero(roi).value / (r.width * r.height);
+    const fill = OpenCV.countNonZero(roi).value / area;
     if (fill < 0.85) continue;
 
-    found.push({ c: { x: r.x + r.width / 2, y: r.y + r.height / 2 }, area });
+    const c = {
+      x: vertices.reduce((s, p) => s + p.x, 0) / 4,
+      y: vertices.reduce((s, p) => s + p.y, 0) / 4,
+    };
+    found.push({ c, area });
   }
-  return found.sort((a, b) => b.area - a.area).map((f) => f.c);
+  return found;
+}
+
+/**
+ * Builds a Point2fVector by pushing points one at a time.
+ * Workaround: in react-native-fast-opencv 1.0.1, `Point2fVector.create(points)` ignores its
+ * argument and returns an empty vector (cpp/structures/point2fVector/Point2fVectorFactory.cpp).
+ */
+function toPoint2fVector(points: Pt[]): Point2fVector {
+  const v = Point2fVector.create();
+  for (const p of points) v.push(Point2f.create(p.x, p.y));
+  return v;
 }
 
 function warp(gray: Mat, corners: [Pt, Pt, Pt, Pt]): Mat {
-  const src = Point2fVector.create(corners.map((p) => Point2f.create(p.x, p.y)));
-  const dst = Point2fVector.create(
-    markerCenters().map((p) => Point2f.create(p.x * WARP_SCALE, p.y * WARP_SCALE)),
+  const src = toPoint2fVector(corners);
+  const dst = toPoint2fVector(
+    markerCenters().map((p) => ({ x: p.x * WARP_SCALE, y: p.y * WARP_SCALE })),
   );
+  if (src.length !== 4 || dst.length !== 4) {
+    throw new Error(`warp needs 4 corner points, got ${src.length} and ${dst.length}`);
+  }
   const m = OpenCV.getPerspectiveTransform(src, dst, DecompTypes.DECOMP_LU);
   const out = emptyMat(H, W);
   OpenCV.warpPerspective(
@@ -148,8 +177,11 @@ export async function processPhoto(photoPath: string): Promise<VisionResult | Vi
   }
 
   const candidates = findMarkerCandidates(gray);
-  if (candidates.length < 4) return { ok: false, reason: 'markers-not-found' };
-  let corners = orderCorners(candidates.slice(0, 4));
+  const quad = pickMarkerQuad(candidates);
+  if (!quad) {
+    return { ok: false, reason: 'markers-not-found', found: Math.min(4, candidates.length) };
+  }
+  let corners = quad;
 
   const warpedPath = toPath(`${Paths.cache.uri.replace(/\/$/, '')}/warped-${Date.now()}.jpg`);
   let warped = warp(gray, corners);

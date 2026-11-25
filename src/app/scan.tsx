@@ -11,10 +11,16 @@ import { computeLayout } from '../sheet/layout';
 import { decodeQr } from '../sheet/qrPayload';
 
 const MESSAGES = {
-  'markers-not-found': "Couldn't find the sheet corners. Fit all 4 black squares in view.",
   'image-unreadable': "Couldn't read the photo. Please try again.",
   'qr-unreadable': "Couldn't read sheet code, rescan.",
 } as const;
+
+const markersMessage = (found: number) =>
+  `Found ${found} of 4 corner squares. Fit the whole sheet inside the frame.`;
+
+/** Keeps native error text short; the full message is still useful while prototyping. */
+const failureMessage = (e: unknown) =>
+  `Scan failed, please try again.\n(${String(e).slice(0, 140)})`;
 
 export default function Scan() {
   const { hasPermission, requestPermission } = useCameraPermission();
@@ -33,7 +39,11 @@ export default function Scan() {
       const { filePath } = await photoOutput.capturePhotoToFile({}, {});
       const vision = await processPhoto(filePath);
       if (!vision.ok) {
-        setMessage(MESSAGES[vision.reason]);
+        setMessage(
+          vision.reason === 'markers-not-found'
+            ? markersMessage(vision.found)
+            : MESSAGES['image-unreadable'],
+        );
         return;
       }
       // The sheet's own QR code says which layout it uses. Never fall back to a default.
@@ -55,7 +65,7 @@ export default function Scan() {
       };
       router.push('/result');
     } catch (e) {
-      setMessage(`Something went wrong: ${String(e)}`);
+      setMessage(failureMessage(e));
     } finally {
       setBusy(false);
     }
@@ -75,8 +85,14 @@ export default function Scan() {
   return (
     <View style={styles.fill}>
       <Camera style={styles.fill} isActive device="back" outputs={[photoOutput]} />
+      <View style={styles.frameWrap} pointerEvents="none">
+        <View style={styles.frame} />
+      </View>
       <View style={styles.guide} pointerEvents="none">
-        <Text style={styles.guideText}>Fit the whole sheet, with all 4 black squares, in view</Text>
+        <Text style={styles.guideText}>
+          Lay the sheet flat on a table and hold the phone straight above it. Fit all 4 black
+          squares inside the frame.
+        </Text>
       </View>
       <View style={styles.bottom}>
         {message && <Text style={styles.message}>{message}</Text>}
@@ -103,6 +119,24 @@ const styles = StyleSheet.create({
   fill: { flex: 1, backgroundColor: '#000' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 16 },
   info: { fontSize: 16, textAlign: 'center' },
+  frameWrap: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  /** A4 outline (1 : 1.414) at 85% of the screen width. */
+  frame: {
+    width: '85%',
+    aspectRatio: 1 / 1.414,
+    borderWidth: 2,
+    borderColor: 'rgba(255,255,255,0.9)',
+    borderStyle: 'dashed',
+    borderRadius: 6,
+  },
   guide: { position: 'absolute', top: 48, left: 16, right: 16, alignItems: 'center' },
   guideText: {
     color: '#fff',
