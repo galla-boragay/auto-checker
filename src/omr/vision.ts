@@ -220,8 +220,21 @@ async function saveAndReadQr(img: Mat, path: string): Promise<{ text: string; ce
   return { text: qr.rawValue, center: { x: (b.left + b.right) / 2, y: (b.top + b.bottom) / 2 } };
 }
 
+/** Which pipeline step is running, so a native error can say where it happened. */
+let stage = '';
+
 /** `photoPath` is a plain file path or file:// URI of a captured photo. */
 export async function processPhoto(photoPath: string): Promise<VisionResult | VisionFailure> {
+  stage = 'load photo';
+  try {
+    return await runPipeline(photoPath);
+  } catch (e) {
+    console.log('@@ERR', stage, String(e), e instanceof Error ? e.stack : '');
+    throw new Error(`[${stage}] ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+async function runPipeline(photoPath: string): Promise<VisionResult | VisionFailure> {
   let gray: Mat;
   try {
     const base64 = await new File(
@@ -234,20 +247,27 @@ export async function processPhoto(photoPath: string): Promise<VisionResult | Vi
     return { ok: false, reason: 'image-unreadable' };
   }
 
+  stage = 'find squares';
   const candidates = findMarkerCandidates(gray);
   const warpedPath = toPath(`${Paths.cache.uri.replace(/\/$/, '')}/warped-${Date.now()}.jpg`);
 
   // Try the most plausible corner sets in order; accept the first whose straightened image
   // really has all four black squares in the corners. Never read answers from a bad warp.
+  stage = 'rank corner sets';
   for (const quad of rankMarkerQuads(candidates).slice(0, MAX_QUAD_TRIES)) {
     let corners = quad;
+    stage = 'straighten';
     let warped = warp(gray, corners);
+    stage = 'read straightened pixels';
     let img = grayOf(warped);
+    stage = 'check corners';
     if (!markersAligned(img, WARP_SCALE)) continue;
 
+    stage = 'read QR';
     const qr = await saveAndReadQr(warped, warpedPath);
     if (qr) {
       // The QR belongs at the page's top-right; if it isn't there, the photo was rotated.
+      stage = 'fix rotation';
       const shift = rotationFromQr(qr.center, W, H);
       if (shift !== 0) {
         corners = cycleCorners(corners, shift);
@@ -257,6 +277,7 @@ export async function processPhoto(photoPath: string): Promise<VisionResult | Vi
       }
     }
 
+    stage = 'measure bubbles';
     const sample = makeSampler(img, WARP_SCALE, estimateLevels(img, WARP_SCALE));
     return { ok: true, sample, qrText: qr?.text ?? null, warpedImageUri: `file://${warpedPath}` };
   }

@@ -35,7 +35,7 @@ const TARGETS = markerCenters().map((c) => ({
 
 /** Keeps native error text short; the full message is still useful while prototyping. */
 const failureMessage = (e: unknown) =>
-  `Scan failed, please try again.\n(${String(e).slice(0, 140)})`;
+  `Scan failed, please try again.\n(${String(e).slice(0, 200)})`;
 
 export default function Scan() {
   const { hasPermission, requestPermission } = useCameraPermission();
@@ -80,6 +80,7 @@ export default function Scan() {
       };
       router.push('/result');
     } catch (e) {
+      console.log('@@ERR scan', String(e), e instanceof Error ? e.stack : '');
       setMessage(failureMessage(e));
     } finally {
       setBusy(false);
