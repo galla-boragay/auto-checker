@@ -35,6 +35,7 @@ import {
   type MarkerCandidate,
   type Pt,
 } from './corners';
+import { dumpDetection, type ExaminedContour } from './debugDump';
 import { estimateLevels, makeSampler } from './grayImage';
 import type { Sampler } from './readSheet';
 
@@ -97,6 +98,7 @@ function findMarkerCandidates(gray: Mat): MarkerCandidate[] {
   const stats = { contours: 0, small: 0, big: 0, notQuad: 0, aspect: 0, notSolid: 0 };
   const found: MarkerCandidate[] = [];
   const fills: number[] = [];
+  const examined: ExaminedContour[] = [];
   for (const contour of contours.getAll()) {
     stats.contours++;
     const area = OpenCV.contourArea(contour).value;
@@ -104,8 +106,12 @@ function findMarkerCandidates(gray: Mat): MarkerCandidate[] {
       stats.small++;
       continue;
     }
+    const r = OpenCV.boundingRect(contour);
+    const note = (verdict: ExaminedContour['verdict']) =>
+      examined.push({ verdict, x: r.x, y: r.y, w: r.width, h: r.height });
     if (area > maxArea) {
       stats.big++;
+      note('big');
       continue;
     }
 
@@ -114,14 +120,15 @@ function findMarkerCandidates(gray: Mat): MarkerCandidate[] {
     const vertices = approx.getAll();
     if (vertices.length !== 4) {
       stats.notQuad++;
+      note('notQuad');
       continue;
     }
 
     // Loose: a square seen in perspective or tilted still has a near-square bounding box.
-    const r = OpenCV.boundingRect(contour);
     const aspect = r.width / r.height;
     if (aspect < 0.5 || aspect > 2) {
       stats.aspect++;
+      note('aspect');
       continue;
     }
 
@@ -132,6 +139,7 @@ function findMarkerCandidates(gray: Mat): MarkerCandidate[] {
     const fill = OpenCV.countNonZero(roi).value / area;
     if (fill < 0.85) {
       stats.notSolid++;
+      note('notSolid');
       continue;
     }
 
@@ -141,7 +149,9 @@ function findMarkerCandidates(gray: Mat): MarkerCandidate[] {
     };
     found.push({ c, area });
     fills.push(fill);
+    note('kept');
   }
+  lastDetection = { gray, bin, examined };
 
   // Diagnostics for prototype tuning: shown on screen when no sheet is found.
   const pct = (v: number, of: number) => Math.round((v / of) * 100);
@@ -162,6 +172,7 @@ function findMarkerCandidates(gray: Mat): MarkerCandidate[] {
 }
 
 let lastDebug = '';
+let lastDetection: { gray: Mat; bin: Mat; examined: ExaminedContour[] } | null = null;
 
 /**
  * Builds a Point2fVector by pushing points one at a time.
@@ -225,6 +236,13 @@ export async function processPhoto(photoPath: string): Promise<VisionResult | Vi
   const candidates = findMarkerCandidates(gray);
   const quad = pickMarkerQuad(candidates);
   if (!quad) {
+    if (__DEV__ && lastDetection) {
+      try {
+        dumpDetection(lastDetection.gray, lastDetection.bin, lastDetection.examined);
+      } catch (e) {
+        console.log('@@DBG dump failed', String(e));
+      }
+    }
     return {
       ok: false,
       reason: 'markers-not-found',
