@@ -211,7 +211,7 @@ function warp(gray: Mat, corners: [Pt, Pt, Pt, Pt]): Mat {
 const toPath = (uri: string) => uri.replace(/^file:\/\//, '');
 
 async function saveAndReadQr(img: Mat, path: string): Promise<{ text: string; center: Pt } | null> {
-  img.saveToFile(path, 'jpeg', 92);
+  img.saveToFile(path, 'jpeg', 0.92);
   const image = await loadImage({ filePath: path });
   const codes = await qrScanner().scanCodesInImageAsync(image);
   const qr = codes.find((c) => c.format === 'qr-code' && c.rawValue);
@@ -263,7 +263,7 @@ export async function processPhoto(photoPath: string): Promise<VisionResult | Vi
     if (shift !== 0) {
       corners = cycleCorners(corners, shift);
       warped = warp(gray, corners);
-      warped.saveToFile(warpedPath, 'jpeg', 92);
+      warped.saveToFile(warpedPath, 'jpeg', 0.92);
     }
   }
 
