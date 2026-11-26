@@ -78,6 +78,18 @@ export default function Scan() {
         warpedImageUri: vision.warpedImageUri,
         fills: layout.answerBubbles.map((row) => row.map(vision.sample)),
       };
+      console.log(
+        '@@OK',
+        JSON.stringify({
+          id: reading.studentId,
+          set: reading.set,
+          answers: reading.answers,
+          fills: session.lastScan.fills.map((r) => r.map((f) => Math.round(f * 100) / 100)),
+          idFills: layout.idBubbles.map((c) =>
+            c.map((b) => Math.round(vision.sample(b) * 100) / 100),
+          ),
+        }),
+      );
       router.push('/result');
     } catch (e) {
       console.log('@@ERR scan', String(e), e instanceof Error ? e.stack : '');

@@ -71,6 +71,24 @@ describe('markersAligned: did straightening put all 4 black squares in the corne
     expect(markersAligned(sheet(140, 25, 40, []), SCALE)).toBe(true);
   });
 
+  test('faded corner square (low toner / glare: 58% of paper) → still true (phone test #8)', () => {
+    const img = sheet(203, 65, 60, []);
+    const m = layout.markers[2];
+    for (let y = Math.floor(m.y * SCALE); y < Math.ceil((m.y + m.h) * SCALE); y++)
+      for (let x = Math.floor(m.x * SCALE); x < Math.ceil((m.x + m.w) * SCALE); x++)
+        img.data[y * img.width + x] = 117;
+    expect(markersAligned(img, SCALE)).toBe(true);
+  });
+
+  test('corner landed on near-white background (91% of paper) → false', () => {
+    const img = sheet(203, 65, 60, []);
+    const m = layout.markers[2];
+    for (let y = Math.floor(m.y * SCALE); y < Math.ceil((m.y + m.h) * SCALE); y++)
+      for (let x = Math.floor(m.x * SCALE); x < Math.ceil((m.x + m.w) * SCALE); x++)
+        img.data[y * img.width + x] = 185;
+    expect(markersAligned(img, SCALE)).toBe(false);
+  });
+
   test('one corner landed on blank paper (wrong corner picked) → false', () => {
     const img = sheet(230, 20, 60, []);
     const m = layout.markers[0];

@@ -83,8 +83,11 @@ export function makeSampler(img: GrayImage, scale: number, levels: Levels): Samp
   };
 }
 
-/** A marker's inside must be at most this fraction of paper brightness to count as "black ink". */
-const MARKER_MAX_REL_BRIGHTNESS = 0.55;
+/**
+ * A marker's inside must be at most this fraction of paper brightness. Real markers measured
+ * 0.31–0.58 on the phone (one faded by low toner); wrong corners on paper/background 0.91–1.03.
+ */
+const MARKER_MAX_REL_BRIGHTNESS = 0.75;
 
 /**
  * True if, in a straightened sheet, all four corner markers sit where the layout says they should.
