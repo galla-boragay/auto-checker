@@ -64,7 +64,7 @@ export default function Result() {
         <Text style={styles.line}>
           {score
             ? `Score: ${score.score} / ${score.maxScore}`
-            : 'No matching answer key entered — answers only'}
+            : 'No complete answer key for this sheet (or its set) — answers only'}
         </Text>
       </View>
 

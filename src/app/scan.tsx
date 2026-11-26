@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Camera, useCameraPermission, usePhotoOutput } from 'react-native-vision-camera';
 
+import { keyForScan } from '../grading/keyEditor';
 import { scoreSheet } from '../grading/score';
 import { readSheet } from '../omr/readSheet';
 import { processPhoto } from '../omr/vision';
@@ -69,8 +70,8 @@ export default function Scan() {
       }
       const layout = computeLayout(qr);
       const reading = readSheet(layout, vision.sample);
-      const key = session.key;
-      const score = key && key.length === qr.items ? scoreSheet(reading.answers, key) : null;
+      const key = keyForScan(session.keys, qr.setsEnabled, reading.set, qr.items, qr.choices);
+      const score = key ? scoreSheet(reading.answers, key) : null;
       session.lastScan = {
         config: qr,
         reading,

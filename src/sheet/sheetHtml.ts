@@ -1,4 +1,5 @@
 import { PAGE, type Bubble, type Rect, type SheetLayout } from './layout';
+import { planPrint, type PrintPlan } from './printLayout';
 
 export interface SheetMeta {
   title: string;
@@ -99,7 +100,14 @@ function answers(l: SheetLayout): string[] {
   return parts;
 }
 
-export function renderSheetHtml(layout: SheetLayout, meta: SheetMeta): string {
+type OkPlan = Extract<PrintPlan, { ok: true }>;
+
+/** One page with one or more sheet copies placed per the print plan (default: one A4 sheet). */
+export function renderSheetHtml(
+  layout: SheetLayout,
+  meta: SheetMeta,
+  plan: OkPlan = planPrint('a4', 1, layout.config.items) as OkPlan,
+): string {
   const parts: string[] = [
     ...layout.markers.map((m) => rect(m, 'marker')),
     ...layout.midMarkers.map((m) => rect(m, 'marker')),
@@ -111,13 +119,24 @@ export function renderSheetHtml(layout: SheetLayout, meta: SheetMeta): string {
     ...setBlock(layout),
     ...answers(layout),
   ];
+  const sheet = parts.join('\n');
+  const mm = (n: number) => `${n.toFixed(2)}mm`;
+  const copies = plan.slots
+    .map(
+      (s) =>
+        `<svg class="page" style="left: ${mm(s.xMm)}; top: ${mm(s.yMm)}; width: ${mm(s.wMm)}; height: ${mm(s.hMm)}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${PAGE.width} ${PAGE.height}">
+${sheet}
+</svg>`,
+    )
+    .join('\n');
 
   return `<!doctype html>
 <html><head><meta charset="utf-8"/>
 <style>
-  @page { size: A4; margin: 0 }
+  @page { size: ${plan.pageWMm}mm ${plan.pageHMm}mm; margin: 0 }
   html, body { margin: 0; padding: 0 }
-  svg.page { width: 210mm; height: 297mm; display: block }
+  body { position: relative; width: ${plan.pageWMm}mm; height: ${plan.pageHMm}mm; overflow: hidden }
+  svg.page { position: absolute; display: block }
   .marker, .colmark { fill: #000 }
   .hdrbox { fill: none; stroke: #000; stroke-width: 2.5 }
   .hdrline { stroke: #000; stroke-width: 1.5 }
@@ -130,7 +149,7 @@ export function renderSheetHtml(layout: SheetLayout, meta: SheetMeta): string {
   .digit, .setlbl, .num { font-size: 13px; font-weight: bold; text-anchor: end }
   .colhdr { font-size: 13px; font-weight: bold; text-anchor: middle }
 </style></head>
-<body><svg class="page" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${PAGE.width} ${PAGE.height}">
-${parts.join('\n')}
-</svg></body></html>`;
+<body>
+${copies}
+</body></html>`;
 }

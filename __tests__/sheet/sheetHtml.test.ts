@@ -1,5 +1,6 @@
 import { computeLayout } from '../../src/sheet/layout';
 import { renderSheetHtml } from '../../src/sheet/sheetHtml';
+import { planPrint } from '../../src/sheet/printLayout';
 
 const layout = computeLayout({
   examId: 'e',
@@ -60,5 +61,30 @@ describe('v2 sheet', () => {
   test('digit labels 0-9 beside the ID columns, A/B beside the set bubbles', () => {
     expect(html.match(/class="digit"/g)).toHaveLength(10);
     expect(html.match(/class="setlbl"/g)).toHaveLength(2);
+  });
+});
+
+describe('paper size and sheets per page', () => {
+  const plan2 = planPrint('long', 2, 20);
+  if (!plan2.ok) throw new Error(plan2.error);
+  const html2 = renderSheetHtml(layout, { title: 'Q', subject: 'S', qrSvg: '' }, plan2);
+
+  test('2 per page: two full sheet copies (12 edge markers)', () => {
+    expect(html2.match(/class="page"/g)).toHaveLength(2);
+    expect(html2.match(/class="marker"/g)).toHaveLength(12);
+  });
+
+  test('page size follows the plan (landscape long bond)', () => {
+    expect(html2).toContain('size: 330.2mm 215.9mm');
+  });
+
+  test('each copy is placed at its slot', () => {
+    for (const s of plan2.slots) expect(html2).toContain(`left: ${s.xMm.toFixed(2)}mm`);
+  });
+
+  test('defaults to one A4 sheet', () => {
+    const html = renderSheetHtml(layout, { title: 'Q', subject: 'S', qrSvg: '' });
+    expect(html.match(/class="page"/g)).toHaveLength(1);
+    expect(html).toContain('size: 210mm 297mm');
   });
 });
