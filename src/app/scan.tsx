@@ -41,7 +41,11 @@ const failureMessage = (e: unknown) =>
 
 export default function Scan() {
   const { hasPermission, requestPermission } = useCameraPermission();
-  const photoOutput = usePhotoOutput({ qualityPrioritization: 'quality' });
+  const photoOutput = usePhotoOutput({
+    qualityPrioritization: 'quality',
+    // ~5 MP is plenty for the bubbles and much faster to load than the full 12 MP.
+    targetResolution: { width: 2592, height: 1944 },
+  });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   /** The captured photo, shown frozen while it's read so the phone can be put down. */

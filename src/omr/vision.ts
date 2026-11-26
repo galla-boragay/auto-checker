@@ -234,7 +234,13 @@ export async function processPhoto(photoPath: string): Promise<VisionResult | Vi
   }
 }
 
+/** Longest side of the small copy used to find the corner squares (speed). */
+const DETECT_MAX_SIDE = 1000;
+
 async function runPipeline(photoPath: string): Promise<VisionResult | VisionFailure> {
+  const t0 = Date.now();
+  const times: string[] = [];
+  const lap = (label: string) => times.push(`${label}=${Date.now() - t0}ms`);
   let gray: Mat;
   try {
     const base64 = await new File(
@@ -246,9 +252,23 @@ async function runPipeline(photoPath: string): Promise<VisionResult | VisionFail
   } catch {
     return { ok: false, reason: 'image-unreadable' };
   }
+  lap('load');
 
+  // Find the squares on a small copy, then map them back to the full photo for straightening.
   stage = 'find squares';
-  const candidates = findMarkerCandidates(gray);
+  const k = Math.min(1, DETECT_MAX_SIDE / Math.max(gray.cols, gray.rows));
+  let small = gray;
+  if (k < 1) {
+    const w = Math.round(gray.cols * k);
+    const h = Math.round(gray.rows * k);
+    small = emptyMat(h, w);
+    OpenCV.resize(gray, small, Size.create(w, h), 0, 0, InterpolationFlags.INTER_AREA);
+  }
+  const candidates = findMarkerCandidates(small).map((c) => ({
+    c: { x: c.c.x / k, y: c.c.y / k },
+    area: c.area / (k * k),
+  }));
+  lap('squares');
   const warpedPath = toPath(`${Paths.cache.uri.replace(/\/$/, '')}/warped-${Date.now()}.jpg`);
 
   // Try the most plausible corner sets in order; accept the first whose straightened image
@@ -261,10 +281,13 @@ async function runPipeline(photoPath: string): Promise<VisionResult | VisionFail
     stage = 'read straightened pixels';
     let img = grayOf(warped);
     stage = 'check corners';
-    if (!markersAligned(img, WARP_SCALE)) continue;
+    const aligned = markersAligned(img, WARP_SCALE);
+    lap(aligned ? 'warp+check' : 'warp+check(rejected)');
+    if (!aligned) continue;
 
     stage = 'read QR';
     const qr = await saveAndReadQr(warped, warpedPath);
+    lap('qr');
     if (qr) {
       // The QR belongs at the page's top-right; if it isn't there, the photo was rotated.
       stage = 'fix rotation';
@@ -279,6 +302,8 @@ async function runPipeline(photoPath: string): Promise<VisionResult | VisionFail
 
     stage = 'measure bubbles';
     const sample = makeSampler(img, WARP_SCALE, estimateLevels(img, WARP_SCALE));
+    lap('done');
+    console.log('@@TIME', `photo ${gray.cols}x${gray.rows}`, times.join(' '));
     return { ok: true, sample, qrText: qr?.text ?? null, warpedImageUri: `file://${warpedPath}` };
   }
 

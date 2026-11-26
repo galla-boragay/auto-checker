@@ -45,11 +45,23 @@ function meanOfBox(img: GrayImage, x0: number, y0: number, x1: number, y1: numbe
  * Black = mean of the inner half of the four solid corner markers.
  */
 export function estimateLevels(img: GrayImage, scale: number): Levels {
+  // 90th percentile of a pixel subsample, via a 256-bin histogram (no sorting: fast on 5 MP).
   const step = 7;
-  const samples: number[] = [];
-  for (let i = 0; i < img.data.length; i += step) samples.push(img.data[i]);
-  samples.sort((a, b) => a - b);
-  const white = samples[Math.floor(samples.length * 0.9)];
+  const hist = new Uint32Array(256);
+  let n = 0;
+  for (let i = 0; i < img.data.length; i += step) {
+    hist[img.data[i]]++;
+    n++;
+  }
+  const target = Math.floor(n * 0.9);
+  let white = 255;
+  for (let v = 0, seen = 0; v < 256; v++) {
+    seen += hist[v];
+    if (seen > target) {
+      white = v;
+      break;
+    }
+  }
 
   const black =
     MARKERS.reduce((acc, m) => {
