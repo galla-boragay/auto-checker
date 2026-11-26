@@ -90,6 +90,19 @@ describe('markersAligned: did straightening put all 4 black squares in the corne
     expect(markersAligned(img, SCALE)).toBe(false);
   });
 
+  test('sheet photographed sideways: before the QR fixes rotation, mid markers sit top/bottom → true (phone test #9)', () => {
+    const img = sheet(230, 20, 60, []);
+    const paintBox = (x0: number, y0: number, v: number) => {
+      for (let y = Math.floor(y0 * SCALE); y < Math.ceil((y0 + 40) * SCALE); y++)
+        for (let x = Math.floor(x0 * SCALE); x < Math.ceil((x0 + 40) * SCALE); x++)
+          img.data[y * img.width + x] = v;
+    };
+    for (const m of layout.midMarkers) paintBox(m.x, m.y, 230); // not at left/right middle...
+    paintBox(PAGE.width / 2 - 20, layout.markers[0].y, 20); // ...but at top middle
+    paintBox(PAGE.width / 2 - 20, layout.markers[3].y, 20); // and bottom middle
+    expect(markersAligned(img, SCALE)).toBe(true);
+  });
+
   test('a mid-edge marker landed on paper (e.g. half-sheet warp) → false', () => {
     const img = sheet(230, 20, 60, []);
     const m = layout.midMarkers[1];

@@ -1,4 +1,4 @@
-import { computeLayout, type Bubble } from '../sheet/layout';
+import { computeLayout, PAGE, type Bubble } from '../sheet/layout';
 import type { Sampler } from './readSheet';
 
 /** 8-bit grayscale image of a straightened sheet, `scale` pixels per page unit. */
@@ -22,8 +22,6 @@ const REFERENCE = computeLayout({
   setsEnabled: false,
 });
 const MARKERS = REFERENCE.markers;
-/** Corner and mid-edge markers: all must land in place after straightening. */
-const ALL_MARKERS = [...REFERENCE.markers, ...REFERENCE.midMarkers];
 
 function meanOfBox(img: GrayImage, x0: number, y0: number, x1: number, y1: number): number {
   const xa = Math.max(0, Math.floor(x0));
@@ -93,12 +91,23 @@ export function makeSampler(img: GrayImage, scale: number, levels: Levels): Samp
 const MARKER_MAX_REL_BRIGHTNESS = 0.75;
 
 /**
- * True if, in a straightened sheet, all four corner markers sit where the layout says they should.
- * Catches a wrong corner pick (e.g. a background spot) before any answers are read from it.
+ * Where the mid-edge markers land if the photo was sideways: the straightening step can't know
+ * the rotation until the QR is read, so a 90°-turned sheet puts them at top/bottom middle.
+ */
+const ROTATED_MIDS = [
+  { ...REFERENCE.markers[0], x: PAGE.width / 2 - REFERENCE.markers[0].w / 2 },
+  { ...REFERENCE.markers[3], x: PAGE.width / 2 - REFERENCE.markers[3].w / 2 },
+];
+
+/**
+ * True if, in a straightened sheet, the four corner markers sit where the layout says, and both
+ * mid-edge markers are present: left/right middle (upright or upside down) or top/bottom middle
+ * (sideways, before the QR fixes the rotation). Catches a wrong corner pick before any answers
+ * are read from it.
  */
 export function markersAligned(img: GrayImage, scale: number): boolean {
   const white = estimateLevels(img, scale).white;
-  return ALL_MARKERS.every((m) => {
+  const dark = (m: { x: number; y: number; w: number; h: number }) => {
     const q = m.w / 4;
     const mean = meanOfBox(
       img,
@@ -108,5 +117,8 @@ export function markersAligned(img: GrayImage, scale: number): boolean {
       (m.y + m.h - q) * scale,
     );
     return mean <= white * MARKER_MAX_REL_BRIGHTNESS;
-  });
+  };
+  return (
+    REFERENCE.markers.every(dark) && (REFERENCE.midMarkers.every(dark) || ROTATED_MIDS.every(dark))
+  );
 }
