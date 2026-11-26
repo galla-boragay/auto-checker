@@ -1,22 +1,23 @@
 import { decodeQr, encodeQr } from '../../src/sheet/qrPayload';
-import type { SheetConfig } from '../../src/sheet/layout';
+import { LAYOUT_VERSION, type SheetConfig } from '../../src/sheet/layout';
 
 test('round trip', () => {
   const c: SheetConfig = { examId: 'ex42', items: 50, choices: 5, idDigits: 4, setsEnabled: true };
-  expect(decodeQr(encodeQr(c))).toEqual({ version: 1, ...c });
+  expect(decodeQr(encodeQr(c))).toEqual({ version: LAYOUT_VERSION, ...c });
 });
 
 test.each([
   '',
   'hello',
-  'AC1|e|0|4|3|0',
-  'AC1|e|10|9|3|0',
-  'AC2|e|10|4|3|0',
-  'AC1|e|10|4|5|0',
-  'AC1||10|4|3|0',
-  'AC1|e|10|4|3|2',
-  'AC1|e|10.5|4|3|0',
-  'AC1|e|10|4|3|0|extra',
+  'AC2|e|0|4|3|0',
+  'AC2|e|10|9|3|0',
+  'AC1|e|10|4|3|0', // v1 sheet: old layout, must be reprinted
+  'AC3|e|10|4|3|0', // unknown future version
+  'AC2|e|10|4|5|0',
+  'AC2||10|4|3|0',
+  'AC2|e|10|4|3|2',
+  'AC2|e|10.5|4|3|0',
+  'AC2|e|10|4|3|0|extra',
 ])('rejects garbage payload %j', (s) => {
   expect(decodeQr(s)).toBeNull();
 });

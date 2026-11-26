@@ -14,13 +14,16 @@ export interface Levels {
   black: number;
 }
 
-const MARKERS = computeLayout({
+const REFERENCE = computeLayout({
   examId: 'levels',
   items: 1,
   choices: 2,
   idDigits: 3,
   setsEnabled: false,
-}).markers;
+});
+const MARKERS = REFERENCE.markers;
+/** Corner and mid-edge markers: all must land in place after straightening. */
+const ALL_MARKERS = [...REFERENCE.markers, ...REFERENCE.midMarkers];
 
 function meanOfBox(img: GrayImage, x0: number, y0: number, x1: number, y1: number): number {
   const xa = Math.max(0, Math.floor(x0));
@@ -95,7 +98,7 @@ const MARKER_MAX_REL_BRIGHTNESS = 0.75;
  */
 export function markersAligned(img: GrayImage, scale: number): boolean {
   const white = estimateLevels(img, scale).white;
-  return MARKERS.every((m) => {
+  return ALL_MARKERS.every((m) => {
     const q = m.w / 4;
     const mean = meanOfBox(
       img,

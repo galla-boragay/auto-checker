@@ -24,7 +24,8 @@ function sheet(paper: number, ink: number, pencil: number, filled: Bubble[]): Gr
     for (let y = Math.floor(y0 * SCALE); y < Math.ceil(y1 * SCALE); y++)
       for (let x = Math.floor(x0 * SCALE); x < Math.ceil(x1 * SCALE); x++) data[y * width + x] = v;
   };
-  for (const m of layout.markers) paint(m.x, m.y, m.x + m.w, m.y + m.h, ink);
+  for (const m of [...layout.markers, ...layout.midMarkers])
+    paint(m.x, m.y, m.x + m.w, m.y + m.h, ink);
   for (const b of filled) paint(b.cx - b.r, b.cy - b.r, b.cx + b.r, b.cy + b.r, pencil);
   return { width, height, data };
 }
@@ -86,6 +87,15 @@ describe('markersAligned: did straightening put all 4 black squares in the corne
     for (let y = Math.floor(m.y * SCALE); y < Math.ceil((m.y + m.h) * SCALE); y++)
       for (let x = Math.floor(m.x * SCALE); x < Math.ceil((m.x + m.w) * SCALE); x++)
         img.data[y * img.width + x] = 185;
+    expect(markersAligned(img, SCALE)).toBe(false);
+  });
+
+  test('a mid-edge marker landed on paper (e.g. half-sheet warp) → false', () => {
+    const img = sheet(230, 20, 60, []);
+    const m = layout.midMarkers[1];
+    for (let y = Math.floor(m.y * SCALE); y < Math.ceil((m.y + m.h) * SCALE); y++)
+      for (let x = Math.floor(m.x * SCALE); x < Math.ceil((m.x + m.w) * SCALE); x++)
+        img.data[y * img.width + x] = 230;
     expect(markersAligned(img, SCALE)).toBe(false);
   });
 

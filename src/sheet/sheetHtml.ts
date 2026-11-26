@@ -1,4 +1,4 @@
-import { PAGE, type Bubble, type SheetLayout } from './layout';
+import { PAGE, type Bubble, type Rect, type SheetLayout } from './layout';
 
 export interface SheetMeta {
   title: string;
@@ -8,6 +8,10 @@ export interface SheetMeta {
 }
 
 const CHOICE_LABELS = 'ABCDEF';
+const ROWS_PER_COLUMN = 25;
+
+/** Header box (not scanned, so it lives here rather than in the layout). */
+const HEADER = { x: 90, y: 80, w: 690, h: 120, split: 560 };
 
 function esc(s: string): string {
   return s
@@ -17,11 +21,13 @@ function esc(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function bubble(b: Bubble, label: string): string {
-  return (
-    `<circle cx="${b.cx}" cy="${b.cy}" r="${b.r}" fill="none" stroke="#000" stroke-width="1.5"/>` +
-    `<text x="${b.cx}" y="${b.cy + 4}" class="in">${label}</text>`
-  );
+/** Empty bubble: nothing printed inside, so only the student's pencil darkens it. */
+function bubble(b: Bubble): string {
+  return `<circle cx="${b.cx}" cy="${b.cy}" r="${b.r}" fill="none" stroke="#000" stroke-width="1.5"/>`;
+}
+
+function rect(r: Rect, cls: string): string {
+  return `<rect class="${cls}" x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}"/>`;
 }
 
 function text(x: number, y: number, s: string, cls = ''): string {
@@ -34,35 +40,77 @@ function placeQr(svg: string, l: SheetLayout): string {
   return svg.replace(/<svg\b/, `<svg x="${x}" y="${y}" width="${w}" height="${h}"`);
 }
 
-export function renderSheetHtml(layout: SheetLayout, meta: SheetMeta): string {
+function header(): string[] {
+  const { x, y, w, h, split } = HEADER;
+  const mid = y + h / 2;
+  return [
+    `<rect class="hdrbox" x="${x}" y="${y}" width="${w}" height="${h}" rx="10"/>`,
+    `<line class="hdrline" x1="${x}" y1="${mid}" x2="${x + w}" y2="${mid}"/>`,
+    `<line class="hdrline" x1="${split}" y1="${y}" x2="${split}" y2="${y + h}"/>`,
+    text(x + 8, y + 16, 'Name', 'hdrlbl'),
+    text(split + 8, y + 16, 'Section', 'hdrlbl'),
+    text(x + 8, mid + 16, 'Subject', 'hdrlbl'),
+    text(split + 8, mid + 16, 'Date', 'hdrlbl'),
+  ];
+}
+
+function studentId(l: SheetLayout): string[] {
   const parts: string[] = [];
-
-  for (const m of layout.markers) {
-    parts.push(`<rect class="marker" x="${m.x}" y="${m.y}" width="${m.w}" height="${m.h}"/>`);
+  const first = l.idBubbles[0][0];
+  parts.push(text(first.cx - first.r - 22, first.cy - first.r - 40, 'Student ID', 'lbl'));
+  for (const col of l.idBubbles) {
+    const top = col[0];
+    parts.push(
+      `<rect class="idbox" x="${top.cx - 13}" y="${top.cy - top.r - 34}" width="26" height="28"/>`,
+    );
+    col.forEach((b) => parts.push(bubble(b)));
   }
-  parts.push(placeQr(meta.qrSvg, layout));
-
-  parts.push(text(90, 105, meta.title, 'title'));
-  parts.push(text(90, 135, meta.subject, 'sub'));
-  parts.push(text(90, 170, 'Name: ______________________   Section: __________'));
-
-  const firstId = layout.idBubbles[0][0];
-  parts.push(text(firstId.cx - firstId.r, 200, 'Student ID', 'lbl'));
-  layout.idBubbles.forEach((col) =>
-    col.forEach((b, digit) => parts.push(bubble(b, String(digit)))),
+  l.idBubbles[0].forEach((b, digit) =>
+    parts.push(text(b.cx - b.r - 8, b.cy + 5, String(digit), 'digit')),
   );
+  return parts;
+}
 
-  if (layout.setBubbles.length > 0) {
-    const s = layout.setBubbles[0];
-    parts.push(text(s.cx - s.r, 200, 'Set', 'lbl'));
-    layout.setBubbles.forEach((b, i) => parts.push(bubble(b, 'AB'[i])));
-  }
-
-  layout.answerBubbles.forEach((row, item) => {
-    const first = row[0];
-    parts.push(text(first.cx - first.r - 30, first.cy + 5, `${item + 1}.`, 'num'));
-    row.forEach((b, ch) => parts.push(bubble(b, CHOICE_LABELS[ch])));
+function setBlock(l: SheetLayout): string[] {
+  if (l.setBubbles.length === 0) return [];
+  const s = l.setBubbles[0];
+  const parts = [text(s.cx - s.r - 16, s.cy - s.r - 40, 'Set', 'lbl')];
+  l.setBubbles.forEach((b, i) => {
+    parts.push(bubble(b));
+    parts.push(text(b.cx - b.r - 8, b.cy + 5, 'AB'[i], 'setlbl'));
   });
+  return parts;
+}
+
+function answers(l: SheetLayout): string[] {
+  const parts: string[] = [];
+  l.columnMarkers.forEach((m, col) => {
+    parts.push(rect(m, 'colmark'));
+    const firstRow = l.answerBubbles[col * ROWS_PER_COLUMN];
+    firstRow.forEach((b, ch) =>
+      parts.push(text(b.cx, b.cy - b.r - 8, CHOICE_LABELS[ch], 'colhdr')),
+    );
+  });
+  l.answerBubbles.forEach((row, item) => {
+    const first = row[0];
+    parts.push(text(first.cx - first.r - 6, first.cy + 5, `${item + 1}`, 'num'));
+    row.forEach((b) => parts.push(bubble(b)));
+  });
+  return parts;
+}
+
+export function renderSheetHtml(layout: SheetLayout, meta: SheetMeta): string {
+  const parts: string[] = [
+    ...layout.markers.map((m) => rect(m, 'marker')),
+    ...layout.midMarkers.map((m) => rect(m, 'marker')),
+    placeQr(meta.qrSvg, layout),
+    text(HEADER.x, 60, meta.title, 'title'),
+    text(HEADER.x, 75, meta.subject, 'sub'),
+    ...header(),
+    ...studentId(layout),
+    ...setBlock(layout),
+    ...answers(layout),
+  ];
 
   return `<!doctype html>
 <html><head><meta charset="utf-8"/>
@@ -70,13 +118,17 @@ export function renderSheetHtml(layout: SheetLayout, meta: SheetMeta): string {
   @page { size: A4; margin: 0 }
   html, body { margin: 0; padding: 0 }
   svg.page { width: 210mm; height: 297mm; display: block }
-  .marker { fill: #000 }
+  .marker, .colmark { fill: #000 }
+  .hdrbox { fill: none; stroke: #000; stroke-width: 2.5 }
+  .hdrline { stroke: #000; stroke-width: 1.5 }
+  .idbox { fill: none; stroke: #000; stroke-width: 1.2 }
   text { font-family: Arial, Helvetica, sans-serif; font-size: 14px; fill: #000 }
-  .title { font-size: 24px; font-weight: bold }
-  .sub { font-size: 16px }
+  .title { font-size: 20px; font-weight: bold }
+  .sub { font-size: 11px; fill: #444 }
+  .hdrlbl { font-size: 11px; fill: #444 }
   .lbl { font-size: 13px; font-weight: bold }
-  .num { font-size: 13px; text-anchor: start }
-  .in { font-size: 10px; fill: #aaa; text-anchor: middle }
+  .digit, .setlbl, .num { font-size: 13px; font-weight: bold; text-anchor: end }
+  .colhdr { font-size: 13px; font-weight: bold; text-anchor: middle }
 </style></head>
 <body><svg class="page" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${PAGE.width} ${PAGE.height}">
 ${parts.join('\n')}
