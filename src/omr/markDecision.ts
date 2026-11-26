@@ -1,5 +1,9 @@
-/** Darkness (0..1) at which a bubble counts as marked. Tuned against real photos in Task 8. */
-export const MIN_FILL = 0.45;
+/**
+ * Darkness (0..1) at which a bubble counts as marked. From phone test #10: unshaded 0.06–0.13,
+ * erased 0.21, real pencil 0.34–0.51. Kept on the high side: a light mark becomes "blank" and is
+ * flagged for review, whereas too low a value could silently count a smudge.
+ */
+export const MIN_FILL = 0.35;
 /** The darkest bubble must beat the second darkest by this much to win over a second mark. */
 export const MARGIN = 0.2;
 

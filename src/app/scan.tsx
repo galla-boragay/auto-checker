@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -43,6 +44,8 @@ export default function Scan() {
   const photoOutput = usePhotoOutput({ qualityPrioritization: 'quality' });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  /** The captured photo, shown frozen while it's read so the phone can be put down. */
+  const [shot, setShot] = useState<string | null>(null);
 
   useEffect(() => {
     if (!hasPermission) requestPermission();
@@ -53,6 +56,9 @@ export default function Scan() {
     setMessage(null);
     try {
       const { filePath } = await photoOutput.capturePhotoToFile({}, {});
+      setShot(`file://${filePath}`);
+      // Let the frozen photo paint before the heavy work starts on the JS thread.
+      await new Promise((r) => setTimeout(r, 50));
       const vision = await processPhoto(filePath);
       if (!vision.ok) {
         setMessage(
@@ -92,6 +98,7 @@ export default function Scan() {
         }),
       );
       router.push('/result');
+      setShot(null);
     } catch (e) {
       console.log('@@ERR scan', String(e), e instanceof Error ? e.stack : '');
       setMessage(failureMessage(e));
@@ -113,7 +120,7 @@ export default function Scan() {
 
   return (
     <View style={styles.fill}>
-      <Camera style={styles.fill} isActive device="back" outputs={[photoOutput]} />
+      <Camera style={styles.fill} isActive={shot === null} device="back" outputs={[photoOutput]} />
       <View style={styles.frameWrap} pointerEvents="none">
         <View style={styles.frame}>
           {TARGETS.map((t, i) => (
@@ -144,12 +151,64 @@ export default function Scan() {
           <View style={styles.small} />
         </View>
       </View>
+
+      {shot && (
+        <View style={styles.shotLayer}>
+          <Image source={{ uri: shot }} style={styles.fill} contentFit="contain" />
+          <View style={styles.shotPanel}>
+            {busy ? (
+              <>
+                <ActivityIndicator color="#fff" size="large" />
+                <Text style={styles.shotText}>Reading the sheet… you can put the phone down.</Text>
+              </>
+            ) : (
+              <>
+                {message && <Text style={styles.message}>{message}</Text>}
+                <Pressable
+                  style={styles.button}
+                  onPress={() => {
+                    setShot(null);
+                    setMessage(null);
+                  }}
+                >
+                  <Text style={styles.buttonText}>Retake</Text>
+                </Pressable>
+              </>
+            )}
+          </View>
+        </View>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   fill: { flex: 1, backgroundColor: '#000' },
+  shotLayer: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: '#000',
+  },
+  shotPanel: {
+    position: 'absolute',
+    bottom: 32,
+    left: 16,
+    right: 16,
+    gap: 12,
+    alignItems: 'center',
+  },
+  shotText: {
+    color: '#fff',
+    fontSize: 16,
+    textAlign: 'center',
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 16 },
   info: { fontSize: 16, textAlign: 'center' },
   frameWrap: {
