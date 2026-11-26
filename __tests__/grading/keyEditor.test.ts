@@ -46,13 +46,31 @@ test('resizeKey clears answers beyond the new number of choices', () => {
 
 describe('keyForScan: which key scores a scanned sheet', () => {
   const keys = { A: [0, 1, 2], B: [2, 1, 0] };
-  test('sets off → key A', () => expect(keyForScan(keys, false, null, 3, 4)).toEqual([0, 1, 2]));
+  const keyFor = { examId: 'quiz1', items: 3, choices: 4 };
+  const sheet = (
+    over: Partial<{ examId: string; items: number; choices: number; setsEnabled: boolean }> = {},
+  ) => ({
+    examId: 'quiz1',
+    items: 3,
+    choices: 4,
+    setsEnabled: false,
+    ...over,
+  });
+
+  test('sets off → key A', () =>
+    expect(keyForScan(keys, keyFor, sheet(), null)).toEqual([0, 1, 2]));
   test('sets on → key for the shaded set', () =>
-    expect(keyForScan(keys, true, 'B', 3, 4)).toEqual([2, 1, 0]));
+    expect(keyForScan(keys, keyFor, sheet({ setsEnabled: true }), 'B')).toEqual([2, 1, 0]));
   test('sets on but set unreadable → no key (never guess)', () =>
-    expect(keyForScan(keys, true, null, 3, 4)).toBeNull());
+    expect(keyForScan(keys, keyFor, sheet({ setsEnabled: true }), null)).toBeNull());
   test('incomplete key → no key', () =>
-    expect(keyForScan({ A: [0, null, 2], B: [] }, false, null, 3, 4)).toBeNull());
-  test('key fitted to the scanned sheet size', () =>
-    expect(keyForScan({ A: [0, 1, 2, 3], B: [] }, false, null, 3, 4)).toEqual([0, 1, 2]));
+    expect(keyForScan({ A: [0, null, 2], B: [] }, keyFor, sheet(), null)).toBeNull());
+  test('sheet has a different number of items than the key → no key (review finding 4)', () =>
+    expect(keyForScan(keys, keyFor, sheet({ items: 20 }), null)).toBeNull());
+  test('sheet has a different number of choices than the key → no key', () =>
+    expect(keyForScan(keys, keyFor, sheet({ choices: 6 }), null)).toBeNull());
+  test('sheet from a different exam → no key', () =>
+    expect(keyForScan(keys, keyFor, sheet({ examId: 'other' }), null)).toBeNull());
+  test('key array longer than the exam (stale) → no key', () =>
+    expect(keyForScan({ A: [0, 1, 2, 3], B: [] }, keyFor, sheet(), null)).toBeNull());
 });

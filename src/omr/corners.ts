@@ -1,4 +1,4 @@
-import { MARKER_SIZE, markerCenters } from '../sheet/layout';
+import { computeLayout, MARKER_SIZE, markerCenters } from '../sheet/layout';
 
 export interface Pt {
   x: number;
@@ -127,4 +127,45 @@ export function rankMarkerQuads(cands: MarkerCandidate[]): [Pt, Pt, Pt, Pt][] {
 /** The best set from {@link rankMarkerQuads}, or null if none fits. */
 export function pickMarkerQuad(cands: MarkerCandidate[]): [Pt, Pt, Pt, Pt] | null {
   return rankMarkerQuads(cands)[0] ?? null;
+}
+
+/** The QR box as a barcode scanner reports it, in straightened-image pixels. */
+export interface PixelBox {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** Allowed QR centre offset, as a fraction of its printed size. */
+const QR_MAX_OFFSET = 0.2;
+/** Allowed QR side ratio (found / printed): squeezed or stretched warps fall outside. */
+const QR_MIN_SIZE = 0.88;
+const QR_MAX_SIZE = 1.14;
+const QR_RECT = computeLayout({
+  examId: 'qr',
+  items: 1,
+  choices: 2,
+  idDigits: 3,
+  setsEnabled: false,
+}).qr;
+
+/**
+ * True if, in the final straightened image, the QR sits where the layout prints it, at the
+ * printed size. Guards against a warp built from the wrong four squares (e.g. an uncut 2-per-page
+ * sheet) that would shift every bubble while still looking aligned at the corners.
+ */
+export function qrInPlace(box: PixelBox, scale: number): boolean {
+  const cx = (box.left + box.right) / 2 / scale;
+  const cy = (box.top + box.bottom) / 2 / scale;
+  const side = (box.right - box.left + (box.bottom - box.top)) / 2 / scale;
+  const ex = QR_RECT.x + QR_RECT.w / 2;
+  const ey = QR_RECT.y + QR_RECT.h / 2;
+  const ratio = side / QR_RECT.w;
+  return (
+    Math.abs(cx - ex) <= QR_MAX_OFFSET * QR_RECT.w &&
+    Math.abs(cy - ey) <= QR_MAX_OFFSET * QR_RECT.h &&
+    ratio >= QR_MIN_SIZE &&
+    ratio <= QR_MAX_SIZE
+  );
 }

@@ -30,13 +30,15 @@ import { createBarcodeScanner } from 'react-native-vision-camera-barcode-scanner
 import { markerCenters, PAGE } from '../sheet/layout';
 import {
   cycleCorners,
+  qrInPlace,
   rankMarkerQuads,
   rotationFromQr,
+  type PixelBox,
   type MarkerCandidate,
   type Pt,
 } from './corners';
 import { dumpDetection, type ExaminedContour } from './debugDump';
-import { estimateLevels, makeSampler, markersAligned } from './grayImage';
+import { estimateLevels, hasEnoughContrast, makeSampler, markersAligned } from './grayImage';
 import type { Sampler } from './readSheet';
 
 /** Pixels per page unit in the straightened image (2000 x 2828 px). */
@@ -58,7 +60,8 @@ export type VisionFailure =
       /** marker-like squares seen, 0–4 */ found: number;
       /** what the detector saw, for prototype tuning */ debug: string;
     }
-  | { ok: false; reason: 'image-unreadable' };
+  | { ok: false; reason: 'image-unreadable' }
+  | { ok: false; reason: 'too-dark' };
 
 let scanner: ReturnType<typeof createBarcodeScanner> | null = null;
 const qrScanner = () => (scanner ??= createBarcodeScanner({ barcodeFormats: ['qr-code'] }));
@@ -67,7 +70,11 @@ const emptyMat = (rows: number, cols: number) => Mat.create(rows, cols, DataType
 const odd = (n: number) => (Math.round(n) % 2 === 0 ? Math.round(n) + 1 : Math.round(n));
 
 /** Solid, roughly square blobs big enough to be a corner marker. */
-function findMarkerCandidates(gray: Mat): MarkerCandidate[] {
+function findMarkerCandidates(gray: Mat): {
+  found: MarkerCandidate[];
+  bin: Mat;
+  examined: ExaminedContour[];
+} {
   const minDim = Math.min(gray.rows, gray.cols);
 
   const blurred = emptyMat(gray.rows, gray.cols);
@@ -82,6 +89,7 @@ function findMarkerCandidates(gray: Mat): MarkerCandidate[] {
     odd(minDim / 8), // block larger than a marker, so its inside stays dark
     15,
   );
+  blurred.release();
 
   const contours = PointVectorOfVectors.create();
   OpenCV.findContours(
@@ -119,6 +127,7 @@ function findMarkerCandidates(gray: Mat): MarkerCandidate[] {
     const approx = PointVector.create();
     OpenCV.approxPolyDP(contour, approx, 0.04 * OpenCV.arcLength(contour, true).value, true);
     const vertices = approx.getAll();
+    approx.release();
     if (vertices.length !== 4) {
       stats.notQuad++;
       note('notQuad');
@@ -138,6 +147,7 @@ function findMarkerCandidates(gray: Mat): MarkerCandidate[] {
     const roi = emptyMat(r.height, r.width);
     OpenCV.crop(bin, roi, Rect.create(r.x, r.y, r.width, r.height));
     const fill = OpenCV.countNonZero(roi).value / area;
+    roi.release();
     if (fill < 0.85) {
       stats.notSolid++;
       note('notSolid');
@@ -152,7 +162,7 @@ function findMarkerCandidates(gray: Mat): MarkerCandidate[] {
     fills.push(fill);
     note('kept');
   }
-  lastDetection = { gray, bin, examined };
+  contours.release();
 
   // Diagnostics for prototype tuning: shown on screen when no sheet is found.
   const pct = (v: number, of: number) => Math.round((v / of) * 100);
@@ -169,11 +179,10 @@ function findMarkerCandidates(gray: Mat): MarkerCandidate[] {
     `img ${gray.cols}x${gray.rows} contours=${stats.contours} small=${stats.small} big=${stats.big} ` +
     `notQuad=${stats.notQuad} aspect=${stats.aspect} notSolid=${stats.notSolid} ` +
     `kept=${found.length}: ${list}`;
-  return found;
+  return { found, bin, examined };
 }
 
 let lastDebug = '';
-let lastDetection: { gray: Mat; bin: Mat; examined: ExaminedContour[] } | null = null;
 
 /**
  * Builds a Point2fVector by pushing points one at a time.
@@ -205,19 +214,29 @@ function warp(gray: Mat, corners: [Pt, Pt, Pt, Pt]): Mat {
     BorderTypes.BORDER_CONSTANT,
     Scalar.create(255),
   );
+  src.release();
+  dst.release();
+  m.release();
   return out;
 }
 
 const toPath = (uri: string) => uri.replace(/^file:\/\//, '');
 
-async function saveAndReadQr(img: Mat, path: string): Promise<{ text: string; center: Pt } | null> {
+async function saveAndReadQr(
+  img: Mat,
+  path: string,
+): Promise<{ text: string; center: Pt; box: PixelBox } | null> {
   img.saveToFile(path, 'jpeg', 0.92);
   const image = await loadImage({ filePath: path });
   const codes = await qrScanner().scanCodesInImageAsync(image);
   const qr = codes.find((c) => c.format === 'qr-code' && c.rawValue);
   if (!qr || !qr.rawValue) return null;
   const b = qr.boundingBox;
-  return { text: qr.rawValue, center: { x: (b.left + b.right) / 2, y: (b.top + b.bottom) / 2 } };
+  return {
+    text: qr.rawValue,
+    center: { x: (b.left + b.right) / 2, y: (b.top + b.bottom) / 2 },
+    box: { left: b.left, top: b.top, right: b.right, bottom: b.bottom },
+  };
 }
 
 /** Which pipeline step is running, so a native error can say where it happened. */
@@ -241,14 +260,40 @@ async function runPipeline(photoPath: string): Promise<VisionResult | VisionFail
   const t0 = Date.now();
   const times: string[] = [];
   const lap = (label: string) => times.push(`${label}=${Date.now() - t0}ms`);
+  // Every OpenCV image this scan creates; native memory the JS engine can't see, freed at the end.
+  const owned: Mat[] = [];
+  const own = (m: Mat) => {
+    owned.push(m);
+    return m;
+  };
+  try {
+    return await scanImages(photoPath, own, lap, times);
+  } finally {
+    for (const m of owned) {
+      try {
+        m.release();
+      } catch {
+        // already freed
+      }
+    }
+  }
+}
+
+async function scanImages(
+  photoPath: string,
+  own: (m: Mat) => Mat,
+  lap: (label: string) => void,
+  times: string[],
+): Promise<VisionResult | VisionFailure> {
   let gray: Mat;
   try {
     const base64 = await new File(
       photoPath.startsWith('file://') ? photoPath : `file://${photoPath}`,
     ).base64();
-    const color = Mat.createFromBase64(base64);
-    gray = emptyMat(color.rows, color.cols);
+    const color = own(Mat.createFromBase64(base64));
+    gray = own(emptyMat(color.rows, color.cols));
     OpenCV.cvtColor(color, gray, ColorConversionCodes.COLOR_BGR2GRAY);
+    color.release();
   } catch {
     return { ok: false, reason: 'image-unreadable' };
   }
@@ -261,10 +306,12 @@ async function runPipeline(photoPath: string): Promise<VisionResult | VisionFail
   if (k < 1) {
     const w = Math.round(gray.cols * k);
     const h = Math.round(gray.rows * k);
-    small = emptyMat(h, w);
+    small = own(emptyMat(h, w));
     OpenCV.resize(gray, small, Size.create(w, h), 0, 0, InterpolationFlags.INTER_AREA);
   }
-  const candidates = findMarkerCandidates(small).map((c) => ({
+  const detection = findMarkerCandidates(small);
+  own(detection.bin);
+  const candidates = detection.found.map((c) => ({
     c: { x: c.c.x / k, y: c.c.y / k },
     area: c.area / (k * k),
   }));
@@ -277,7 +324,7 @@ async function runPipeline(photoPath: string): Promise<VisionResult | VisionFail
   for (const quad of rankMarkerQuads(candidates).slice(0, MAX_QUAD_TRIES)) {
     let corners = quad;
     stage = 'straighten';
-    let warped = warp(gray, corners);
+    let warped = own(warp(gray, corners));
     stage = 'read straightened pixels';
     let img = grayOf(warped);
     stage = 'check corners';
@@ -286,30 +333,41 @@ async function runPipeline(photoPath: string): Promise<VisionResult | VisionFail
     if (!aligned) continue;
 
     stage = 'read QR';
-    const qr = await saveAndReadQr(warped, warpedPath);
+    let qr = await saveAndReadQr(warped, warpedPath);
     lap('qr');
     if (qr) {
       // The QR belongs at the page's top-right; if it isn't there, the photo was rotated.
       stage = 'fix rotation';
+      // The box we can check against the layout: only valid on an upright image.
+      let uprightBox: PixelBox | null = qr.box;
       const shift = rotationFromQr(qr.center, W, H);
       if (shift !== 0) {
         corners = cycleCorners(corners, shift);
-        warped = warp(gray, corners);
-        warped.saveToFile(warpedPath, 'jpeg', 0.92);
+        warped = own(warp(gray, corners));
         img = grayOf(warped);
+        // Read it again on the upright image: a sideways first warp stretches the QR.
+        const again = await saveAndReadQr(warped, warpedPath);
+        lap('qr-again');
+        uprightBox = again?.box ?? null;
+        if (again) qr = again;
       }
+      // Final check: in the upright image the QR must sit exactly where it is printed, at the
+      // printed size. Otherwise these four squares are the wrong ones; try the next set.
+      if (!uprightBox || !qrInPlace(uprightBox, WARP_SCALE)) continue;
     }
 
     stage = 'measure bubbles';
-    const sample = makeSampler(img, WARP_SCALE, estimateLevels(img, WARP_SCALE));
+    const levels = estimateLevels(img, WARP_SCALE);
+    if (!hasEnoughContrast(levels)) return { ok: false, reason: 'too-dark' };
+    const sample = makeSampler(img, WARP_SCALE, levels);
     lap('done');
     console.log('@@TIME', `photo ${gray.cols}x${gray.rows}`, times.join(' '));
     return { ok: true, sample, qrText: qr?.text ?? null, warpedImageUri: `file://${warpedPath}` };
   }
 
-  if (__DEV__ && lastDetection) {
+  if (__DEV__) {
     try {
-      dumpDetection(lastDetection.gray, lastDetection.bin, lastDetection.examined);
+      dumpDetection(small, detection.bin, detection.examined);
     } catch (e) {
       console.log('@@DBG dump failed', String(e));
     }

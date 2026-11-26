@@ -2,6 +2,7 @@ import {
   estimateLevels,
   makeSampler,
   markersAligned,
+  hasEnoughContrast,
   type GrayImage,
 } from '../../src/omr/grayImage';
 import { computeLayout, PAGE, type Bubble } from '../../src/sheet/layout';
@@ -119,5 +120,54 @@ describe('markersAligned: did straightening put all 4 black squares in the corne
       for (let x = Math.floor(m.x * SCALE); x < Math.ceil((m.x + m.w) * SCALE); x++)
         img.data[y * img.width + x] = 230;
     expect(markersAligned(img, SCALE)).toBe(false);
+  });
+});
+
+describe('shadows, faded ink and dark photos (review finding 2)', () => {
+  /** Darkens a rectangle in page units by factor f (a shadow). */
+  function shade(img: GrayImage, x0: number, y0: number, x1: number, y1: number, f: number) {
+    for (let y = Math.floor(y0 * SCALE); y < Math.ceil(y1 * SCALE); y++)
+      for (let x = Math.floor(x0 * SCALE); x < Math.ceil(x1 * SCALE); x++)
+        img.data[y * img.width + x] = Math.round(img.data[y * img.width + x] * f);
+  }
+
+  test('blank bubbles inside a shadow still read as blank', () => {
+    const row = layout.answerBubbles[1];
+    const img = sheet(230, 20, 60, []);
+    shade(img, 0, row[0].cy - 40, PAGE.width, row[0].cy + 40, 0.6);
+    const sample = makeSampler(img, SCALE, estimateLevels(img, SCALE));
+    for (const b of row) expect(sample(b)).toBeLessThan(0.15);
+  });
+
+  test('shadow edge between two bubbles of a row: the shadowed blank one stays blank', () => {
+    const row = layout.answerBubbles[1];
+    const img = sheet(230, 20, 60, []);
+    const edgeX = (row[1].cx + row[2].cx) / 2; // bubbles C, D in shadow; A, B lit
+    shade(img, edgeX, row[0].cy - 40, PAGE.width, row[0].cy + 40, 0.6);
+    const sample = makeSampler(img, SCALE, estimateLevels(img, SCALE));
+    expect(sample(row[2])).toBeLessThan(0.2);
+    expect(sample(row[3])).toBeLessThan(0.2);
+  });
+
+  test('a shaded bubble inside a shadow still reads as shaded', () => {
+    const row = layout.answerBubbles[1];
+    const img = sheet(230, 20, 60, [row[2]]);
+    shade(img, 0, row[0].cy - 40, PAGE.width, row[0].cy + 40, 0.6);
+    const sample = makeSampler(img, SCALE, estimateLevels(img, SCALE));
+    expect(sample(row[2])).toBeGreaterThan(0.6);
+  });
+
+  test('faded corner markers (low toner) do not inflate readings', () => {
+    const erased = layout.answerBubbles[2][0];
+    const normal = sheet(230, 75, 185, [erased]); // markers at 0.33 of white
+    const faded = sheet(230, 133, 185, [erased]); // markers at 0.58 of white
+    const sn = makeSampler(normal, SCALE, estimateLevels(normal, SCALE))(erased);
+    const sf = makeSampler(faded, SCALE, estimateLevels(faded, SCALE))(erased);
+    expect(Math.abs(sf - sn)).toBeLessThan(0.03);
+  });
+
+  test('a very dark, low-contrast photo is refused', () => {
+    expect(hasEnoughContrast(estimateLevels(sheet(40, 25, 30, []), SCALE))).toBe(false);
+    expect(hasEnoughContrast(estimateLevels(sheet(200, 60, 90, []), SCALE))).toBe(true);
   });
 });

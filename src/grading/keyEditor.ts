@@ -27,18 +27,34 @@ export function resizeKey(key: DraftKey, items: number, choices: number): DraftK
   });
 }
 
+/** What a key was made for: scanned sheets must match all of it to be scored. */
+export interface KeyTarget {
+  examId: string;
+  items: number;
+  choices: number;
+}
+
 /**
  * The complete key to score a scanned sheet with, or null (answers shown without a score).
+ * Never reshapes a key: the sheet must be from the same exam with the same items and choices.
  * With sets on, the sheet's shaded set picks the key; an unreadable set never falls back to A.
  */
 export function keyForScan(
   keys: { A: DraftKey; B: DraftKey },
-  setsEnabled: boolean,
+  keyFor: KeyTarget,
+  sheet: KeyTarget & { setsEnabled: boolean },
   readSet: 'A' | 'B' | null,
-  items: number,
-  choices: number,
 ): number[] | null {
-  const set = setsEnabled ? readSet : 'A';
+  if (
+    sheet.examId !== keyFor.examId ||
+    sheet.items !== keyFor.items ||
+    sheet.choices !== keyFor.choices
+  ) {
+    return null;
+  }
+  const set = sheet.setsEnabled ? readSet : 'A';
   if (set === null) return null;
-  return completeKey(resizeKey(keys[set], items, choices));
+  const key = keys[set];
+  if (key.length !== sheet.items || key.some((k) => k !== null && k >= sheet.choices)) return null;
+  return completeKey(key);
 }

@@ -2,6 +2,7 @@ import {
   cycleCorners,
   orderCorners,
   pickMarkerQuad,
+  qrInPlace,
   rankMarkerQuads,
   rotationFromQr,
 } from '../../src/omr/corners';
@@ -138,4 +139,29 @@ describe('marker size must fit the quad (phone test #6 regression)', () => {
     const tiny = real.map((b) => ({ ...b, area: 100 })); // side 10px vs expected ~41px
     expect(pickMarkerQuad(tiny)).toBeNull();
   });
+});
+
+describe('qrInPlace: after straightening, the QR must sit where the layout prints it (review finding 3)', () => {
+  const S = 2; // pixels per page unit in the straightened image
+  const q = computeLayout({
+    examId: 'e',
+    items: 10,
+    choices: 4,
+    idDigits: 3,
+    setsEnabled: false,
+  }).qr;
+  const box = (dx: number, dy: number, k = 1) => {
+    const cx = (q.x + q.w / 2 + dx) * S;
+    const cy = (q.y + q.h / 2 + dy) * S;
+    const half = (q.w / 2) * k * S;
+    return { left: cx - half, right: cx + half, top: cy - half, bottom: cy + half };
+  };
+  test('exactly in place → true', () => expect(qrInPlace(box(0, 0), S)).toBe(true));
+  test('a few units off (photo noise) → true', () => expect(qrInPlace(box(8, -6), S)).toBe(true));
+  test('shifted by a third of its size → false', () =>
+    expect(qrInPlace(box(40, 0), S)).toBe(false));
+  test('squeezed sheet: QR a fifth smaller → false', () =>
+    expect(qrInPlace(box(0, 0, 0.8), S)).toBe(false));
+  test('stretched: QR a fifth bigger → false', () =>
+    expect(qrInPlace(box(0, 0, 1.2), S)).toBe(false));
 });

@@ -10,11 +10,13 @@ import { readSheet } from '../omr/readSheet';
 import { processPhoto } from '../omr/vision';
 import { session } from '../prototype/session';
 import { computeLayout, markerCenters, PAGE } from '../sheet/layout';
-import { decodeQr } from '../sheet/qrPayload';
+import { decodeQr, isOtherVersionSheet } from '../sheet/qrPayload';
 
 const MESSAGES = {
   'image-unreadable': "Couldn't read the photo. Please try again.",
+  'too-dark': 'Too dark to read reliably. Add more light and retake.',
   'qr-unreadable': "Couldn't read sheet code, rescan.",
+  'old-sheet': 'This sheet was printed by a different version of the app. Please print a new one.',
 } as const;
 
 const markersMessage = (found: number, debug: string) =>
@@ -68,19 +70,20 @@ export default function Scan() {
         setMessage(
           vision.reason === 'markers-not-found'
             ? markersMessage(vision.found, vision.debug)
-            : MESSAGES['image-unreadable'],
+            : MESSAGES[vision.reason],
         );
         return;
       }
       // The sheet's own QR code says which layout it uses. Never fall back to a default.
       const qr = vision.qrText ? decodeQr(vision.qrText) : null;
       if (!qr) {
-        setMessage(MESSAGES['qr-unreadable']);
+        const old = vision.qrText !== null && isOtherVersionSheet(vision.qrText);
+        setMessage(MESSAGES[old ? 'old-sheet' : 'qr-unreadable']);
         return;
       }
       const layout = computeLayout(qr);
       const reading = readSheet(layout, vision.sample);
-      const key = keyForScan(session.keys, qr.setsEnabled, reading.set, qr.items, qr.choices);
+      const key = keyForScan(session.keys, session.config, qr, reading.set);
       const score = key ? scoreSheet(reading.answers, key) : null;
       session.lastScan = {
         config: qr,

@@ -1,4 +1,4 @@
-import { decodeQr, encodeQr } from '../../src/sheet/qrPayload';
+import { decodeQr, encodeQr, isOtherVersionSheet } from '../../src/sheet/qrPayload';
 import { LAYOUT_VERSION, type SheetConfig } from '../../src/sheet/layout';
 
 test('round trip', () => {
@@ -26,4 +26,15 @@ test('encode rejects examId containing the separator', () => {
   expect(() =>
     encodeQr({ examId: 'a|b', items: 10, choices: 4, idDigits: 3, setsEnabled: false }),
   ).toThrow();
+});
+
+test('recognises a sheet printed by another version of this app', () => {
+  expect(isOtherVersionSheet('AC1|e|10|4|3|0')).toBe(true);
+  expect(isOtherVersionSheet('AC9|e|10|4|3|0')).toBe(true);
+  expect(
+    isOtherVersionSheet(
+      encodeQr({ examId: 'e', items: 10, choices: 4, idDigits: 3, setsEnabled: false }),
+    ),
+  ).toBe(false);
+  expect(isOtherVersionSheet('https://example.com')).toBe(false);
 });

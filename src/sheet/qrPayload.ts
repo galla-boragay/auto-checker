@@ -52,3 +52,9 @@ export function decodeQr(s: string): QrData | null {
     setsEnabled: setsS === '1',
   };
 }
+
+/** True for a QR from an older/newer version of this app's sheet (reprint needed, not rescan). */
+export function isOtherVersionSheet(s: string): boolean {
+  const m = /^AC(\d+)\|/.exec(s);
+  return m !== null && Number(m[1]) !== LAYOUT_VERSION;
+}

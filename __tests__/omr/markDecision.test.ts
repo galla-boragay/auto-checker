@@ -28,3 +28,12 @@ describe('threshold from real pencil marks (phone test #10)', () => {
   test('below 0.35 is not trusted: flagged as blank for review', () =>
     expect(decideRow([0.34, 0.08, 0.07, 0.08])).toEqual({ kind: 'blank' }));
 });
+
+describe('near-threshold second mark (review finding 1)', () => {
+  test('two light marks just either side of the threshold → multiple, not a confident single', () =>
+    expect(decideRow([0.36, 0.34, 0.05, 0.05])).toEqual({ kind: 'multiple', indices: [0, 1] }));
+  test('a real mark with a clearly lighter erased one is still a single', () =>
+    expect(decideRow([0.5, 0.26, 0.05, 0.05])).toEqual({ kind: 'single', index: 0 }));
+  test('erased mark below the suspicious floor (0.21) never counts', () =>
+    expect(decideRow([0.13, 0.12, 0.42, 0.21])).toEqual({ kind: 'single', index: 2 }));
+});
